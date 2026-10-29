@@ -109,6 +109,7 @@ impl App {
         let config_dir = directories::ProjectDirs::from("jp", "syodokai", "meihyo").map(|d| d.config_dir().to_path_buf());
         let adj_path = config_dir.as_ref().map(|d| d.join("adjustments.json"));
         let mut status = None;
+        theme::install(ctx);
         let (fonts, font_error) = fonts::Store::load(config_dir.as_deref());
         crate::theme::set_fonts(ctx, &fonts.files());
         if let Some(e) = font_error {
@@ -188,10 +189,10 @@ impl App {
         let mut glyph = None;
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(Color32::from_gray(28)).inner_margin(Margin::same(16)))
+            .frame(egui::Frame::new().fill(theme::CANVAS).inner_margin(Margin::same(16)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let light = |t: String| RichText::new(t).color(Color32::from_gray(235));
+                    let light = |t: String| RichText::new(t).color(theme::INK);
                     if ui.add_enabled(first > 0, egui::Button::new("◀  前へ")).clicked() {
                         next = Some(first.saturating_sub(step));
                     }
@@ -206,7 +207,7 @@ impl App {
                     }
                     ui.add_space(16.0);
                     // 暗い背景なので、選ばれていない方は明るい文字にする
-                    let choice = |on: bool, t: &str| RichText::new(t).color(if on { theme::INK } else { Color32::from_gray(225) });
+                    let choice = |on: bool, t: &str| RichText::new(t).color(if on { theme::ACCENT_TEXT } else { theme::INK });
                     if ui.selectable_label(!two_up, choice(!two_up, "1 人分")).clicked() && two_up {
                         toggle = true;
                     }
@@ -389,87 +390,106 @@ impl App {
 
     // --- 画面の枠組み ---
 
+    /// シェルバー（Fiori の Shell Bar）: ロゴ・製品名・開いているファイル・主な操作。
     fn top_bar(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::top("top")
-            .frame(egui::Frame::new().fill(theme::SURFACE).inner_margin(Margin::symmetric(20, 12)))
+        egui::Panel::top("shell")
+            .exact_size(52.0)
+            .frame(egui::Frame::new().fill(theme::SHELL).inner_margin(Margin::symmetric(16, 0)))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("名票作成").size(22.0).strong());
-                    ui.add_space(12.0);
+                ui.horizontal_centered(|ui| {
+                    // ロゴ（角丸の四角に「名」）
+                    let (logo, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::hover());
+                    ui.painter().rect_filled(logo, CornerRadius::same(7), theme::ACCENT);
+                    ui.painter().text(logo.center(), egui::Align2::CENTER_CENTER, "名", theme::card_font(17.0), Color32::WHITE);
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("名票作成").size(16.0).strong());
                     if let Some(doc) = &self.doc {
+                        ui.label(RichText::new("/").color(theme::LINE));
                         ui.label(RichText::new(doc.title()).color(theme::MUTED));
                         if doc.dirty {
-                            theme::tag(ui, "未保存の変更", theme::ACCENT, false);
+                            theme::tag(ui, "未保存", theme::WARN, false);
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let has_doc = self.doc.is_some();
-                        if ui.add_enabled(has_doc, egui::Button::new("名前を付けて保存…")).clicked() {
-                            self.save(true);
-                        }
                         let dirty = self.is_dirty();
-                        if ui.add_enabled(has_doc && dirty, theme::primary("保存")).on_hover_text("Ctrl+S").clicked() {
+                        // 保存するものがあるときだけ強調ボタンにする
+                        let save = if dirty { theme::primary("保存") } else { egui::Button::new("保存") };
+                        if ui.add_enabled(has_doc && dirty, save).on_hover_text("Ctrl+S").clicked() {
                             self.save(false);
                         }
-                        if ui.button("開く…").on_hover_text("Ctrl+O").clicked() {
+                        if ui.add_enabled(has_doc, theme::ghost("名前を付けて保存…")).clicked() {
+                            self.save(true);
+                        }
+                        if ui.add(theme::ghost("開く…")).on_hover_text("Ctrl+O").clicked() {
                             self.open_dialog();
                         }
-                        if ui.button("新規").clicked() {
+                        if ui.add(theme::ghost("新規")).clicked() {
                             self.request(Pending::New);
                         }
                     });
                 });
             });
-        // 区切り線
         let rect = ui.max_rect();
         ui.painter().hline(rect.x_range(), rect.top() - 0.5, Stroke::new(1.0, theme::LINE));
     }
 
+    /// サイドナビ（Fiori の Side Navigation）: 作業と設定の 2 グループ。
     fn nav(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("nav")
-            .exact_size(196.0)
+            .exact_size(220.0)
             .resizable(false)
-            .frame(egui::Frame::new().fill(theme::PAPER).inner_margin(Margin { left: 12, right: 12, top: 18, bottom: 12 }))
+            .frame(egui::Frame::new().fill(theme::SHELL).inner_margin(Margin { left: 10, right: 10, top: 14, bottom: 12 }))
             .show(ui, |ui| {
                 let flagged = self.doc.as_ref().map(|d| d.people_with_issues()).unwrap_or(0);
                 let count = self.doc.as_ref().map(|d| d.entries.len());
-                let items = [
-                    (Mode::Overview, "一覧・PDF 出力", count.map(|n| format!("{n} 名")), None),
-                    (Mode::Review, "レビュー", (flagged > 0).then(|| format!("要確認 {flagged}")), Some(theme::ACCENT)),
-                    (Mode::Table, "表で編集", None, None),
-                    (Mode::Adjust, "文字の位置調整", None, None),
-                    (Mode::Fonts, "フォント", None, None),
+                let groups = [
+                    (
+                        "名票",
+                        vec![
+                            (Mode::Overview, "一覧・PDF 出力", count.map(|n| (format!("{n}"), theme::MUTED))),
+                            (Mode::Review, "レビュー", (flagged > 0).then(|| (format!("{flagged}"), theme::WARN))),
+                            (Mode::Table, "表で編集", None),
+                        ],
+                    ),
+                    ("設定", vec![(Mode::Adjust, "文字の位置調整", None), (Mode::Fonts, "フォント", None)]),
                 ];
-                for (mode, label, badge, badge_color) in items {
-                    if nav_item(ui, self.mode == mode, label, badge.as_deref(), badge_color) {
-                        self.mode = mode;
+                for (title, items) in groups {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(title).size(12.0).strong().color(theme::MUTED));
+                    ui.add_space(2.0);
+                    for (mode, label, badge) in items {
+                        if nav_item(ui, self.mode == mode, label, badge) {
+                            self.mode = mode;
+                        }
                     }
+                    ui.add_space(10.0);
                 }
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.label(RichText::new("フォント：IPAex明朝（同梱）").size(11.5).color(theme::MUTED));
-                });
             });
     }
 
+    /// フッター（Fiori の Footer Bar）: 直近の結果を 1 行で出す。
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::bottom("status")
-            .exact_size(34.0)
-            .frame(egui::Frame::new().fill(theme::SURFACE).inner_margin(Margin::symmetric(20, 6)))
+            .exact_size(36.0)
+            .frame(egui::Frame::new().fill(theme::SHELL).inner_margin(Margin::symmetric(16, 0)))
             .show(ui, |ui| {
-                ui.horizontal_centered(|ui| match &self.status {
-                    Some(s) => {
-                        let (color, mark) = match s.kind {
-                            StatusKind::Ok => (theme::OK, "完了"),
-                            StatusKind::Error => (theme::ERR, "エラー"),
-                            StatusKind::Info => (theme::INK, "お知らせ"),
-                        };
-                        let fade = s.kind != StatusKind::Error && s.at.elapsed() > Duration::from_secs(12);
-                        let color = if fade { theme::MUTED } else { color };
-                        ui.label(RichText::new(format!("【{mark}】{}", s.text)).color(color));
-                    }
-                    None => {
-                        ui.label(RichText::new("CSV を開くか、ウィンドウにドラッグ＆ドロップしてください。").color(theme::MUTED));
-                    }
+                ui.horizontal_centered(|ui| {
+                    let (color, text) = match &self.status {
+                        Some(s) => {
+                            let color = match s.kind {
+                                StatusKind::Ok => theme::OK,
+                                StatusKind::Error => theme::ERR,
+                                StatusKind::Info => theme::INFO,
+                            };
+                            let fade = s.kind != StatusKind::Error && s.at.elapsed() > Duration::from_secs(12);
+                            (if fade { theme::MUTED } else { color }, s.text.clone())
+                        }
+                        None => (theme::MUTED, "CSV を開くか、ウィンドウにドラッグ＆ドロップしてください。".to_string()),
+                    };
+                    let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 4.0, color);
+                    ui.label(RichText::new(text).size(13.0).color(if color == theme::MUTED { theme::MUTED } else { theme::INK }));
                 });
             });
     }
@@ -504,20 +524,19 @@ impl App {
         let Some(action) = self.pending.clone() else { return };
         let mut choice = None;
         egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.label(RichText::new("保存していない変更があります").size(18.0).strong());
-            ui.add_space(4.0);
+            ui.set_width(400.0);
+            theme::section_title(ui, "保存していない変更があります", "");
             ui.label("CSV の編集内容を保存しますか？");
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                if ui.add(theme::primary("保存する")).clicked() {
-                    choice = Some(0);
+            ui.add_space(16.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(theme::ghost("キャンセル")).clicked() {
+                    choice = Some(2);
                 }
                 if ui.button("保存しない").clicked() {
                     choice = Some(1);
                 }
-                if ui.button("キャンセル").clicked() {
-                    choice = Some(2);
+                if ui.add(theme::primary("保存する")).clicked() {
+                    choice = Some(0);
                 }
             });
         });
@@ -576,7 +595,7 @@ impl eframe::App for App {
         self.status_bar(ui);
         self.nav(ui);
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(theme::PAPER).inner_margin(Margin::same(20)))
+            .frame(egui::Frame::new().fill(theme::PAGE).inner_margin(Margin::same(20)))
             .show(ui, |ui| {
                 if self.mode == Mode::Adjust {
                     views::adjust::show(self, ui);
@@ -597,24 +616,26 @@ impl eframe::App for App {
     }
 }
 
-fn nav_item(ui: &mut egui::Ui, selected: bool, label: &str, badge: Option<&str>, badge_color: Option<Color32>) -> bool {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), Sense::click());
+/// サイドナビの 1 項目。選択中は青い地色と青文字、右端に件数（あれば）。
+fn nav_item(ui: &mut egui::Ui, selected: bool, label: &str, badge: Option<(String, Color32)>) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), theme::ROW_HEIGHT - 4.0), Sense::click());
     let painter = ui.painter();
+    let radius = CornerRadius::same(theme::RADIUS);
     if selected {
-        painter.rect_filled(rect, CornerRadius::same(8), theme::SURFACE);
-        painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, theme::LINE), egui::StrokeKind::Inside);
-        let bar = egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 9.0), egui::vec2(3.0, rect.height() - 18.0));
-        painter.rect_filled(bar, CornerRadius::same(2), theme::ACCENT);
+        painter.rect_filled(rect, radius, theme::SELECTED);
     } else if response.hovered() {
-        painter.rect_filled(rect, CornerRadius::same(8), theme::HOVER);
+        painter.rect_filled(rect, radius, theme::HOVER);
     }
-    let color = if selected { theme::INK } else { Color32::from_rgb(0x4a, 0x45, 0x3f) };
-    let font = egui::FontId::proportional(15.0);
-    painter.text(rect.left_center() + egui::vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, label, font, color);
-    if let Some(badge) = badge {
-        let color = badge_color.unwrap_or(theme::MUTED);
-        painter.text(rect.right_center() - egui::vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, badge, egui::FontId::proportional(12.0), color);
+    let color = if selected { theme::ACCENT_TEXT } else { theme::INK };
+    painter.text(rect.left_center() + egui::vec2(12.0, 0.0), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(14.5), color);
+    if let Some((text, color)) = badge {
+        // 件数（Fiori の Counter）
+        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(11.5), color);
+        let size = egui::vec2((galley.size().x + 12.0).max(22.0), 18.0);
+        let pill = egui::Rect::from_center_size(rect.right_center() - egui::vec2(10.0 + size.x / 2.0, 0.0), size);
+        painter.rect_filled(pill, CornerRadius::same(9), theme::tint(color));
+        painter.galley(pill.center() - galley.size() / 2.0, galley, color);
     }
-    ui.add_space(4.0);
+    ui.add_space(2.0);
     response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }

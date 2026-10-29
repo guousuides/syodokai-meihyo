@@ -63,7 +63,7 @@ fn list_card(app: &mut App, ui: &mut egui::Ui) {
                 let painter = ui.painter();
                 let selected = i == app.selected;
                 if selected {
-                    painter.rect_filled(rect, CornerRadius::same(6), theme::ACCENT_SOFT);
+                    painter.rect_filled(rect, CornerRadius::same(6), theme::SELECTED);
                     painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
                 } else if response.hovered() {
                     painter.rect_filled(rect, CornerRadius::same(6), theme::HOVER);

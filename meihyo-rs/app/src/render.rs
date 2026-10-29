@@ -1,6 +1,6 @@
 //! `meihyo_core::Op`（PDF と同じ描画命令）を画面に描く。
 
-use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke};
+use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Shape, Stroke};
 use meihyo_core::{Adjustments, Entry, Field, Op, BOLD_WIDTH_RATIO, HALF_WIDTH, PAGE_HEIGHT, USE_BOLD};
 
 use crate::theme;
@@ -94,7 +94,7 @@ fn text(painter: &egui::Painter, view: &View, s: &str, x: f32, y: f32, size: f32
     if px < 1.0 {
         return;
     }
-    let galley = painter.layout_no_wrap(s.to_string(), FontId::proportional(px), color);
+    let galley = painter.layout_no_wrap(s.to_string(), theme::card_font(px), color);
     // 文字列の左上からベースラインまでの距離（pt）
     let baseline = galley
         .rows
@@ -198,7 +198,7 @@ pub fn zoom_preview(ui: &mut egui::Ui, id_salt: &str, ops: &[Op], page: egui::Ve
     let scale = fit * z.zoom;
     let paper = Rect::from_center_size(rect.center() + z.pan, page * scale);
     let painter = ui.painter_at(rect);
-    let bg = if dark { Color32::from_gray(38) } else { Color32::from_rgb(0xe9, 0xe5, 0xdd) };
+    let bg = if dark { Color32::from_gray(38) } else { theme::CANVAS };
     painter.rect_filled(rect, 8.0, bg);
     painter.add(egui::epaint::Shadow { offset: [0, 3], blur: 14, spread: 0, color: Color32::from_black_alpha(45) }.as_shape(paper, 2.0));
     painter.rect_filled(paper, 2.0, Color32::WHITE);

@@ -22,7 +22,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .resizable(true)
         .default_size(150.0)
         .min_size(110.0)
-        .frame(egui::Frame::new().fill(theme::PAPER).inner_margin(egui::Margin { left: 0, right: 0, top: 10, bottom: 0 }))
+        .frame(egui::Frame::new().fill(theme::PAGE).inner_margin(egui::Margin { left: 0, right: 0, top: 10, bottom: 0 }))
         .show(ui, |ui| cell_editor(app, ui));
 
     theme::card().inner_margin(egui::Margin::same(6)).show(ui, |ui| {
@@ -178,7 +178,7 @@ fn cell_editor(app: &mut App, ui: &mut egui::Ui) {
         });
         let response = ui.add_sized(
             [ui.available_width(), ui.available_height().max(48.0)],
-            egui::TextEdit::multiline(&mut doc.sheet.rows[r][c]).margin(egui::vec2(8.0, 6.0)),
+            egui::TextEdit::multiline(&mut doc.sheet.rows[r][c]).margin(egui::vec2(10.0, 8.0)),
         );
         if app.table.focus_editor {
             response.request_focus();

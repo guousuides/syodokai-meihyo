@@ -144,7 +144,7 @@ fn canvas(app: &mut App, ui: &mut egui::Ui) {
             Field::Hanging => "見本の文（4 文字で折り返し、句読点をぶら下げます）",
             _ => "見本の文（自由に書き換えられます）",
         };
-        ui.add(egui::TextEdit::singleline(sample).hint_text(hint).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)))
+        ui.add(egui::TextEdit::singleline(sample).hint_text(hint).desired_width(f32::INFINITY).margin(egui::vec2(10.0, 8.0)))
             .on_hover_text(hint);
     }
     ui.add_space(6.0);
@@ -375,7 +375,7 @@ fn inspector(app: &mut App, ui: &mut egui::Ui) {
         ui.set_width(ui.available_width());
         theme::section_title(ui, "回転する文字（全欄共通）", "縦書きで 90° 回して描く文字です");
         changed |= ui
-            .add(egui::TextEdit::multiline(&mut app.adj.rotated).desired_rows(3).desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)))
+            .add(egui::TextEdit::multiline(&mut app.adj.rotated).desired_rows(3).desired_width(f32::INFINITY).margin(egui::vec2(10.0, 8.0)))
             .changed();
     });
 

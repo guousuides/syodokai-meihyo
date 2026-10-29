@@ -215,5 +215,5 @@ fn text_field(ui: &mut egui::Ui, value: &mut String, multiline: bool) -> bool {
     } else {
         egui::TextEdit::singleline(value)
     };
-    ui.add(edit.desired_width(width).margin(egui::vec2(8.0, 6.0))).changed()
+    ui.add(edit.desired_width(width).margin(egui::vec2(10.0, 8.0))).changed()
 }

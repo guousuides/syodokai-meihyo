@@ -21,7 +21,6 @@ fn main() -> eframe::Result {
         "名票作成",
         options,
         Box::new(|cc| {
-            theme::install(&cc.egui_ctx);
             let mut app = app::App::new(&cc.egui_ctx);
             // exe に CSV をドラッグ＆ドロップして起動したとき
             if let Some(path) = std::env::args_os().nth(1) {

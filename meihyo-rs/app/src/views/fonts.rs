@@ -132,7 +132,7 @@ fn missing_card(app: &mut App, ui: &mut egui::Ui, missing: &BTreeMap<char, Vec<S
         }
         if missing.is_empty() {
             theme::section_title(ui, "表示できない文字", "");
-            theme::notice(ui, theme::OK, theme::OK_SOFT, "CSV の文字はすべて表示できます");
+            theme::notice(ui, theme::OK, "CSV の文字はすべて表示できます");
             return;
         }
         theme::section_title(ui, &format!("表示できない文字　{} 字", missing.len()), "このままだと PDF で空白になります");
@@ -162,7 +162,7 @@ fn missing_card(app: &mut App, ui: &mut egui::Ui, missing: &BTreeMap<char, Vec<S
         if !s.running && s.total > 0 {
             ui.add_space(6.0);
             if s.results.is_empty() {
-                theme::notice(ui, theme::WARN, theme::WARN_SOFT, "この PC には対応フォントがありませんでした。左の「おすすめの無料フォント」を入手してください。");
+                theme::notice(ui, theme::WARN, "この PC には対応フォントがありませんでした。左の「おすすめの無料フォント」を入手してください。");
             } else {
                 ui.label(RichText::new("見つかったフォント（上ほどおすすめ）").strong());
             }

@@ -6,7 +6,7 @@ pub mod overview;
 pub mod review;
 pub mod table;
 
-use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Stroke};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2};
 use meihyo_core::{Entry, Issue, Severity, HALF_WIDTH, PAGE_HEIGHT};
 
 use crate::theme;
@@ -18,15 +18,13 @@ pub fn preview_width(avail: egui::Vec2) -> f32 {
 
 /// 右詰めで小さなタグを描き、使った幅を返す。
 pub fn paint_tag(painter: &egui::Painter, right: Pos2, text: &str, color: Color32, filled: bool) -> f32 {
-    let galley = painter.layout_no_wrap(text.to_string(), FontId::proportional(12.0), if filled { Color32::WHITE } else { color });
-    let size = galley.size() + egui::vec2(14.0, 4.0);
+    // Fiori の Object Status（薄い地色＋色文字）。filled なら塗りつぶし。
+    let fg = if filled { Color32::from_rgb(0x14, 0x14, 0x14) } else { color };
+    let galley = painter.layout_no_wrap(text.to_string(), FontId::proportional(12.0), fg);
+    let size = galley.size() + egui::vec2(12.0, 4.0);
     let rect = egui::Rect::from_min_size(right - egui::vec2(size.x, size.y / 2.0), size);
-    if filled {
-        painter.rect_filled(rect, CornerRadius::same(9), color);
-    } else {
-        painter.rect_stroke(rect, CornerRadius::same(9), Stroke::new(1.0, color), egui::StrokeKind::Inside);
-    }
-    painter.galley(rect.min + egui::vec2(7.0, 2.0), galley, color);
+    painter.rect_filled(rect, CornerRadius::same(4), if filled { color } else { theme::tint(color) });
+    painter.galley(rect.min + egui::vec2(6.0, 2.0), galley, fg);
     size.x
 }
 
@@ -55,14 +53,14 @@ pub fn paint_entry_tags(painter: &egui::Painter, mut right: Pos2, entry: &Entry,
 /// チェック結果の一覧。
 pub fn issue_list(ui: &mut egui::Ui, issues: &[Issue]) {
     if issues.is_empty() {
-        theme::notice(ui, theme::OK, theme::OK_SOFT, "問題は見つかりませんでした");
+        theme::notice(ui, theme::OK, "問題は見つかりませんでした");
         return;
     }
     for issue in issues {
-        let (fg, bg, mark) = match issue.severity {
-            Severity::Error => (theme::ERR, theme::ERR_SOFT, "要修正"),
-            Severity::Warning => (theme::WARN, theme::WARN_SOFT, "確認"),
+        let (fg, mark) = match issue.severity {
+            Severity::Error => (theme::ERR, "要修正"),
+            Severity::Warning => (theme::WARN, "確認"),
         };
-        theme::notice(ui, fg, bg, format!("【{mark}】{}：{}", issue.column, issue.message));
+        theme::notice(ui, fg, format!("【{mark}】{}：{}", issue.column, issue.message));
     }
 }
