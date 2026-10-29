@@ -390,18 +390,13 @@ impl App {
 
     // --- 画面の枠組み ---
 
-    /// シェルバー（Fiori の Shell Bar）: ロゴ・製品名・開いているファイル・主な操作。
+    /// シェルバー（Fiori の Shell Bar）: 製品名・開いているファイル・主な操作。
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("shell")
             .exact_size(52.0)
             .frame(egui::Frame::new().fill(theme::SHELL).inner_margin(Margin::symmetric(16, 0)))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    // ロゴ（角丸の四角に「名」）
-                    let (logo, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::hover());
-                    ui.painter().rect_filled(logo, CornerRadius::same(7), theme::ACCENT);
-                    ui.painter().text(logo.center(), egui::Align2::CENTER_CENTER, "名", theme::card_font(17.0), Color32::WHITE);
-                    ui.add_space(4.0);
                     ui.label(RichText::new("名票作成").size(16.0).strong());
                     if let Some(doc) = &self.doc {
                         ui.label(RichText::new("/").color(theme::LINE));
