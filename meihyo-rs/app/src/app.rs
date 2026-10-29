@@ -474,12 +474,18 @@ impl App {
                         ("個人", false, "学部・学年で出品する名票"),
                         ("合作", true, "団体名で出品する名票（ふりがなに（）を付けない）"),
                     ]) {
+                        // 文字を中央にそろえたボタン
                         let on = group == g;
-                        let text = RichText::new(label).strong().color(if on { Color32::WHITE } else { theme::INK });
-                        let button = egui::Button::new(text)
-                            .fill(if on { theme::ACCENT } else { theme::SURFACE })
-                            .min_size(egui::vec2(col.available_width(), 34.0));
-                        if col.add(button).on_hover_text(hint).clicked() && !on {
+                        let (rect, response) = col.allocate_exact_size(egui::vec2(col.available_width(), 34.0), Sense::click());
+                        let radius = CornerRadius::same(theme::RADIUS);
+                        let fill = if on { theme::ACCENT } else if response.hovered() { theme::HOVER } else { theme::SURFACE };
+                        col.painter().rect_filled(rect, radius, fill);
+                        if !on {
+                            col.painter().rect_stroke(rect, radius, Stroke::new(1.0, theme::CONTROL_STROKE), egui::StrokeKind::Inside);
+                        }
+                        let color = if on { Color32::WHITE } else { theme::INK };
+                        col.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(14.5), color);
+                        if response.on_hover_text(hint).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
                             switch = Some(g);
                         }
                     }
