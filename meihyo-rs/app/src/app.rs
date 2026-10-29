@@ -103,6 +103,8 @@ pub struct App {
     pub fonts_view: views::fonts::State,
     /// 全画面プレビュー中か（true なら 2 人分の印刷イメージ）
     pub fullscreen: Option<bool>,
+    /// 作成モード（true なら合作）。左のメニューで切り替える
+    pub group_mode: bool,
     pending: Option<Pending>,
     allow_close: bool,
 }
@@ -139,6 +141,7 @@ impl App {
             fonts,
             fonts_view: Default::default(),
             fullscreen: None,
+            group_mode: false,
             pending: None,
             allow_close: false,
         }
@@ -307,6 +310,7 @@ impl App {
             Pending::Open(path) => self.open(path),
             Pending::New(group) => {
                 // 白紙の名票は直接入力の画面で 1 枚目を用意する
+                self.group_mode = group;
                 self.new_document(group);
                 self.mode = Mode::Direct;
                 let kind = if group { "合作" } else { "個人" };
@@ -352,6 +356,11 @@ impl App {
             .and_then(|b| Sheet::parse(&b));
         match result {
             Ok(sheet) => {
+                let mut sheet = sheet;
+                // 左のメニューの作成モード（個人／合作）で読み込む
+                if self.group_mode {
+                    sheet.set_group(true);
+                }
                 let doc = Doc::new(sheet, Some(path));
                 let n = doc.entries.len();
                 let flagged = doc.people_with_issues();
@@ -455,6 +464,35 @@ impl App {
             .resizable(false)
             .frame(egui::Frame::new().fill(theme::SHELL).inner_margin(Margin { left: 10, right: 10, top: 14, bottom: 12 }))
             .show(ui, |ui| {
+                // 作成モード（個人／合作）の切り替え
+                ui.label(RichText::new("作成モード").size(12.0).strong().color(theme::MUTED));
+                ui.add_space(2.0);
+                let group = self.doc.as_ref().map(|d| d.sheet.is_group()).unwrap_or(self.group_mode);
+                let mut switch = None;
+                ui.columns(2, |cols| {
+                    for (col, (label, g, hint)) in cols.iter_mut().zip([
+                        ("個人", false, "学部・学年で出品する名票"),
+                        ("合作", true, "団体名で出品する名票（ふりがなに（）を付けない）"),
+                    ]) {
+                        let on = group == g;
+                        let text = RichText::new(label).strong().color(if on { Color32::WHITE } else { theme::INK });
+                        let button = egui::Button::new(text)
+                            .fill(if on { theme::ACCENT } else { theme::SURFACE })
+                            .min_size(egui::vec2(col.available_width(), 34.0));
+                        if col.add(button).on_hover_text(hint).clicked() && !on {
+                            switch = Some(g);
+                        }
+                    }
+                });
+                if let Some(g) = switch {
+                    self.group_mode = g;
+                    if let Some(doc) = &mut self.doc {
+                        doc.sheet.set_group(g);
+                        doc.edited();
+                    }
+                }
+                ui.add_space(12.0);
+
                 let flagged = self.doc.as_ref().map(|d| d.people_with_issues()).unwrap_or(0);
                 let count = self.doc.as_ref().map(|d| d.entries.len());
                 let groups = [

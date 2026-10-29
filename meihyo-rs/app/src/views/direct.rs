@@ -391,26 +391,6 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui, n: usize) {
         if ui.add(theme::primary("＋ 新しい名票")).clicked() {
             add_blank(app);
         }
-        // 個人／合作の切り替え（合作は学部・学年の代わりに団体名、ふりがなは（）なし）
-        ui.add_space(8.0);
-        let mut switch = None;
-        if let Some(doc) = &app.doc {
-            let group = doc.sheet.is_group();
-            ui.label(RichText::new("作成モード").size(13.0).color(theme::MUTED));
-            for (label, g) in [("個人", false), ("合作", true)] {
-                let text = RichText::new(label).color(if group == g { theme::ACCENT_TEXT } else { theme::INK });
-                if ui.selectable_label(group == g, text).on_hover_text(if g { "団体名で出品する名票" } else { "学部・学年で出品する名票" }).clicked() && group != g {
-                    switch = Some(g);
-                }
-            }
-        }
-        if let Some(g) = switch {
-            if let Some(doc) = &mut app.doc {
-                doc.sheet.set_group(g);
-                doc.edited();
-            }
-            app.direct.active = None;
-        }
         if let Some(doc) = &app.doc {
             let issues = doc.issues.get(i).map(|v| v.len()).unwrap_or(0);
             if issues > 0 {
@@ -430,15 +410,16 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui, n: usize) {
                 app.selected = i.saturating_sub(1);
                 app.direct.active = None;
             }
-            ui.label(RichText::new("名票の文字を押して入力・Enter／Tab で次へ・Esc で終了").size(12.5).color(theme::MUTED));
         });
     });
+    // 操作の案内は別の行に（ボタンと重ならないように）
+    ui.label(RichText::new("名票の文字を押して入力・Enter／Tab で次へ・Esc で終了。個人／合作は左のメニューで切り替えます").size(12.5).color(theme::MUTED));
 }
 
 /// 白紙の名票を 1 枚足して、最初の欄から入力を始める。
 fn add_blank(app: &mut App) {
     if app.doc.is_none() {
-        app.new_document(false);
+        app.new_document(app.group_mode);
     }
     let Some(doc) = &mut app.doc else { return };
     let mut row = doc.sheet.empty_row();
