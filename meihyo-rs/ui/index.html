@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>名票作成</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="loading">
+  <header>
+    <h1>名票作成</h1>
+    <p>Google フォームの CSV から、書道展の名票 PDF を作ります。</p>
+  </header>
+
+  <main>
+    <section class="panel steps">
+      <div class="step">
+        <h2><span class="num">1</span>CSV を読み込む</h2>
+        <label class="button primary">
+          CSV ファイルを選ぶ
+          <input id="csv" type="file" accept=".csv,text/csv" hidden>
+        </label>
+        <p id="file-info" class="muted">まだ読み込んでいません</p>
+      </div>
+
+      <div class="step">
+        <h2><span class="num">2</span>内容を確認する</h2>
+        <p class="muted small">名前を押すと、その人の名票をプレビューできます。</p>
+        <ol id="list" class="list"></ol>
+      </div>
+
+      <div class="step">
+        <h2><span class="num">3</span>PDF を作る</h2>
+        <div class="actions">
+          <button id="combined" class="button" disabled>
+            <strong>まとめて 1 つの PDF</strong>
+            <span>A4 1 枚に 2 人ずつ並べます（印刷用）</span>
+          </button>
+          <button id="individual" class="button" disabled>
+            <strong>1 人ずつ別の PDF</strong>
+            <span>「nameplate」フォルダに人数分を保存します</span>
+          </button>
+        </div>
+        <p id="status" class="status" hidden></p>
+      </div>
+    </section>
+
+    <section class="panel preview">
+      <h2 id="preview-title">プレビュー</h2>
+      <div id="preview" class="sheet empty">CSV を読み込むと、ここに名票が表示されます</div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

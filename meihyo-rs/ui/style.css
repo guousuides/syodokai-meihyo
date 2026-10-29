@@ -1,0 +1,114 @@
+/* 文字はすべて同梱フォント（MeihyoFont = IPAex明朝）で表示し、OS による差をなくす */
+:root {
+  --ink: #1f1f1f;
+  --muted: #6b6b6b;
+  --line: #d9d6cf;
+  --paper: #faf8f4;
+  --accent: #8a1c1c;   /* 朱色 */
+  --ok: #1d6b3a;
+  --ng: #b42318;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  font-family: "MeihyoFont", serif;
+  color: var(--ink);
+  background: var(--paper);
+  -webkit-text-size-adjust: 100%;
+}
+
+body { display: flex; flex-direction: column; }
+body.loading { visibility: hidden; }
+
+header {
+  padding: 18px 24px 12px;
+  padding-top: max(18px, env(safe-area-inset-top));
+  border-bottom: 2px solid var(--ink);
+}
+header h1 { margin: 0; font-size: 26px; letter-spacing: .1em; }
+header p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+
+main {
+  display: grid;
+  grid-template-columns: minmax(340px, 1fr) minmax(300px, 1fr);
+  gap: 20px;
+  padding: 20px 24px;
+  padding-bottom: max(20px, env(safe-area-inset-bottom));
+  flex: 1;
+  min-height: 0;
+}
+
+.panel { min-height: 0; }
+.steps { display: flex; flex-direction: column; gap: 18px; overflow: auto; }
+
+.step { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+.step:nth-child(2) { flex: 1; display: flex; flex-direction: column; min-height: 160px; }
+
+h2 { margin: 0 0 10px; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+.num {
+  display: inline-grid; place-items: center;
+  width: 24px; height: 24px; border-radius: 50%;
+  background: var(--ink); color: #fff; font-size: 14px;
+}
+
+.muted { color: var(--muted); margin: 8px 0 0; }
+.small { font-size: 13px; margin: 0 0 8px; }
+
+.button {
+  display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  font: inherit; font-size: 16px;
+  padding: 12px 16px; border-radius: 6px; cursor: pointer;
+  border: 1.5px solid var(--ink); background: #fff; color: var(--ink);
+  text-align: left;
+}
+.button span { font-size: 12px; color: var(--muted); }
+.button:hover:not(:disabled) { background: #f1eee8; }
+.button:disabled { opacity: .4; cursor: default; }
+.button.primary { background: var(--ink); color: #fff; }
+.button.primary:hover { background: #3a3a3a; }
+
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+.list { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; border-top: 1px solid var(--line); }
+.list li {
+  display: grid; grid-template-columns: 2.2em 7em 1fr auto; gap: 8px; align-items: center;
+  padding: 8px 6px; border-bottom: 1px solid var(--line); cursor: pointer;
+}
+.list li:hover { background: #f6f3ee; }
+.list li.selected { background: #efe6dc; outline: 2px solid var(--accent); outline-offset: -2px; }
+.list .no { color: var(--muted); font-size: 13px; text-align: right; }
+.list .name { font-size: 16px; }
+.list .work { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tags { display: flex; gap: 4px; }
+.tag { font-size: 12px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; white-space: nowrap; }
+.tag.rinsho { color: #1f4e8a; }
+.tag.sousaku { color: #6a3d8a; }
+.tag.resub { color: #fff; background: var(--accent); border-color: var(--accent); }
+
+.status { margin: 12px 0 0; padding: 10px 12px; border-radius: 6px; font-size: 14px; word-break: break-all; white-space: pre-line; }
+.status.ok { background: #e6f2ea; color: var(--ok); }
+.status.ng { background: #fbeaea; color: var(--ng); }
+.status.busy { background: #f1eee8; color: var(--muted); }
+
+.preview { display: flex; flex-direction: column; }
+.sheet {
+  flex: 1; min-height: 0;
+  background: #fff; border: 1px solid var(--line); border-radius: 8px;
+  display: flex; align-items: center; justify-content: center; padding: 12px;
+}
+.sheet svg { height: 100%; max-width: 100%; box-shadow: 0 1px 6px rgba(0,0,0,.15); }
+.sheet.empty { color: var(--muted); font-size: 14px; }
+
+/* iPhone など幅の狭い画面では縦に並べる */
+@media (max-width: 760px) {
+  body { display: block; height: auto; }
+  main { grid-template-columns: 1fr; }
+  .actions { grid-template-columns: 1fr; }
+  .list { max-height: 40vh; }
+  .sheet { height: 120vw; flex: none; }
+  .list li { grid-template-columns: 2em 6em 1fr; }
+  .list .work { display: none; }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "meihyo-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+csv = "1"
+encoding_rs = "0.8"
+printpdf = { version = "0.7", features = ["font_subsetting"] }
+ttf-parser = "0.20"
+unicode-normalization = "0.1"
