@@ -82,7 +82,8 @@ pub struct Status {
 #[derive(Clone)]
 enum Pending {
     Open(Option<PathBuf>),
-    New,
+    /// true なら合作
+    New(bool),
     Close,
 }
 
@@ -304,11 +305,12 @@ impl App {
     fn run(&mut self, action: Pending) {
         match action {
             Pending::Open(path) => self.open(path),
-            Pending::New => {
+            Pending::New(group) => {
                 // 白紙の名票は直接入力の画面で 1 枚目を用意する
-                self.new_document();
+                self.new_document(group);
                 self.mode = Mode::Direct;
-                self.info("新しい CSV を作りました。名票の欄を押して入力してください。");
+                let kind = if group { "合作" } else { "個人" };
+                self.info(format!("新しい CSV（{kind}）を作りました。名票の文字を押して入力してください。"));
             }
             Pending::Close => {
                 self.allow_close = true;
@@ -316,11 +318,13 @@ impl App {
         }
     }
 
-    /// 空の CSV（標準の列だけ）を用意する。
-    pub fn new_document(&mut self) {
+    /// 空の CSV（標準の列だけ）を用意する。`group` なら合作（学部・学年の代わりに団体名）。
+    pub fn new_document(&mut self, group: bool) {
+        let columns: &[&str] = if group { &meihyo_core::GROUP_COLUMNS } else { &meihyo_core::STANDARD_COLUMNS };
         let sheet = Sheet {
-            headers: meihyo_core::STANDARD_COLUMNS.iter().map(|s| s.to_string()).collect(),
+            headers: columns.iter().map(|s| s.to_string()).collect(),
             rows: Vec::new(),
+            group,
         };
         self.doc = Some(Doc::new(sheet, None));
         self.selected = 0;
@@ -408,6 +412,9 @@ impl App {
                     if let Some(doc) = &self.doc {
                         ui.label(RichText::new("/").color(theme::LINE));
                         ui.label(RichText::new(doc.title()).color(theme::MUTED));
+                        if doc.sheet.is_group() {
+                            theme::tag(ui, "合作", theme::SOUSAKU, false);
+                        }
                         if doc.dirty {
                             theme::tag(ui, "未保存", theme::WARN, false);
                         }
@@ -426,9 +433,14 @@ impl App {
                         if ui.add(theme::ghost("開く…")).on_hover_text("Ctrl+O").clicked() {
                             self.open_dialog();
                         }
-                        if ui.add(theme::ghost("新規")).clicked() {
-                            self.request(Pending::New);
-                        }
+                        ui.menu_button(RichText::new("新規").color(theme::ACCENT_TEXT), |ui| {
+                            if ui.button("個人の名票").clicked() {
+                                self.request(Pending::New(false));
+                            }
+                            if ui.button("合作の名票（団体名で出品）").clicked() {
+                                self.request(Pending::New(true));
+                            }
+                        });
                     });
                 });
             });
@@ -514,9 +526,16 @@ impl App {
                     ui.add_space(6.0);
                     ui.label(RichText::new("ここにファイルをドラッグ＆ドロップしても開けます").size(12.5).color(theme::MUTED));
                     ui.add_space(10.0);
-                    if ui.link("空の CSV から作る").clicked() {
-                        self.request(Pending::New);
-                    }
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("白紙から作る：").color(theme::MUTED));
+                        if ui.link("個人の名票").clicked() {
+                            self.request(Pending::New(false));
+                        }
+                        ui.label(RichText::new("／").color(theme::MUTED));
+                        if ui.link("合作の名票").clicked() {
+                            self.request(Pending::New(true));
+                        }
+                    });
                     ui.add_space(4.0);
                 });
             });

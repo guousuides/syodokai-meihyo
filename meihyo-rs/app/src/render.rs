@@ -153,6 +153,27 @@ pub struct PreviewOut {
     pub hover_at: Option<Pos2>,
 }
 
+/// まだ拡大率が決まっていなければ、`zoom` 倍・上端寄せで始める（直接入力の画面用）。
+pub fn initial_zoom(ui: &egui::Ui, id_salt: &str, zoom: f32, pan: egui::Vec2) {
+    let id = ui.make_persistent_id(id_salt);
+    if ui.data(|d| d.get_temp::<Zoom>(id)).is_none() {
+        ui.data_mut(|d| d.insert_temp(id, Zoom { zoom, pan }));
+    }
+}
+
+/// `point`（画面座標）が表示範囲の外なら、見える位置まで表示を動かす。
+pub fn keep_in_view(ui: &egui::Ui, id_salt: &str, point: Pos2, clip: Rect) {
+    let id = ui.make_persistent_id(id_salt);
+    let inner = clip.shrink(60.0);
+    if inner.contains(point) || !inner.is_positive() {
+        return;
+    }
+    let mut z: Zoom = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    z.pan += inner.clamp(point) - point;
+    ui.data_mut(|d| d.insert_temp(id, z));
+    ui.ctx().request_repaint();
+}
+
 impl Default for PreviewOut {
     fn default() -> Self {
         PreviewOut { glyph: None, fullscreen: false, view: None, clip: Rect::NOTHING, clicked_at: None, hover_at: None }

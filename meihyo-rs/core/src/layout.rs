@@ -311,6 +311,19 @@ pub fn regions() -> Vec<(Region, [f32; 4])> {
     ]
 }
 
+/// 欄の 1 文字目のマス（左下・ベースライン）と文字サイズ。空の欄にカーソルを出すのに使う。
+pub fn region_start(region: Region) -> (f32, f32, f32) {
+    let ox = OFFSET_LEFT;
+    match region {
+        Region::DepartmentYear => (250.0 + ox, top(780.0), BIG_SIZE),
+        Region::Name => (250.0 + ox, top(495.0), BIG_SIZE),
+        Region::WorkInfo => (206.0 + ox, top(780.0), BIG_SIZE),
+        Region::Shakubun => (SHAKUBUN_X[0] + ox, top(786.0), BODY_SIZE),
+        Region::Comment => (COMMENT_X[0] + ox, top(786.0), BODY_SIZE),
+        Region::Bottom => (150.0 + ox, bottom(190.0), 14.0),
+    }
+}
+
 /// 1 ページ分の描画命令。`right` が None なら左側だけ（個別出力）。
 pub fn page(left: &Entry, right: Option<&Entry>, with_center_line: bool, adj: &Adjustments) -> Vec<Op> {
     let mut p = Painter { ops: Vec::new(), adj };

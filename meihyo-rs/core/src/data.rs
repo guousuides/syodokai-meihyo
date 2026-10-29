@@ -30,11 +30,31 @@ pub const STANDARD_COLUMNS: [&str; 15] = [
     "再提出",
 ];
 
+/// 合作（団体で出品）の Google フォームで使う列。学部・学年の代わりに団体名がある。
+pub const GROUP_COLUMNS: [&str; 14] = [
+    "タイムスタンプ",
+    "団体名",
+    "氏名",
+    "ふりがな",
+    "作品形式",
+    "作品名（臨書）",
+    "釈文（臨書）",
+    "コメント（臨書）",
+    "作品名（創作）",
+    "釈文（創作）",
+    "コメント（創作）",
+    "創作の種類",
+    "作者名",
+    "再提出",
+];
+
 /// CSV の表そのもの。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Sheet {
     pub headers: Vec<String>,
     pub rows: Vec<Vec<String>>,
+    /// 合作として作るか（画面のトグルで切り替える。CSV には保存しない）
+    pub group: bool,
 }
 
 impl Sheet {
@@ -70,7 +90,7 @@ impl Sheet {
             }
             rows.push(row);
         }
-        Ok(Sheet { headers, rows })
+        Ok(Sheet { headers, rows, group: false })
     }
 
     /// UTF-8（BOM 付き・Excel でも文字化けしない）の CSV にする。
@@ -103,6 +123,22 @@ impl Sheet {
         vec![String::new(); self.headers.len()]
     }
 
+    /// 合作として作っているか。
+    pub fn is_group(&self) -> bool {
+        self.group
+    }
+
+    /// 個人／合作を切り替える。使う列（学部・学年／団体名）がなければ足す。入力済みの内容は消さない。
+    pub fn set_group(&mut self, group: bool) {
+        self.group = group;
+        if group {
+            self.ensure_column("団体名");
+        } else {
+            self.ensure_column("学部");
+            self.ensure_column("学年");
+        }
+    }
+
     pub fn entry(&self, row: usize) -> Entry {
         let map: HashMap<&str, &str> = self
             .headers
@@ -110,7 +146,7 @@ impl Sheet {
             .map(String::as_str)
             .zip(self.rows[row].iter().map(String::as_str))
             .collect();
-        build_entry(&map)
+        build_entry(&map, self.is_group())
     }
 
     pub fn entries(&self) -> Vec<Entry> {
@@ -135,6 +171,8 @@ pub struct Entry {
     pub rinsho_kaisetsu: String,
     /// 「再提出」「２回以上」などをそのまま保持。
     pub resubmission: String,
+    /// 合作か。
+    pub group: bool,
     /// 作者名（チェック用）。
     pub writer: String,
     /// 作品名（チェック用）。
@@ -170,7 +208,7 @@ pub fn work_column(base: &str, rinsho: bool) -> String {
     format!("{base}（{}）", if rinsho { "臨書" } else { "創作" })
 }
 
-fn build_entry(row: &HashMap<&str, &str>) -> Entry {
+fn build_entry(row: &HashMap<&str, &str>, group: bool) -> Entry {
     let get = |key: &str| row.get(key).map(|v| v.to_string()).unwrap_or_default();
 
     let work_type = get("作品形式");
@@ -200,14 +238,18 @@ fn build_entry(row: &HashMap<&str, &str>) -> Entry {
     };
     let work_info = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("　");
 
-    let department_year = if row.contains_key("学部") && row.contains_key("学年") {
+    // 合作は学部学年の欄に団体名を書く
+    let department_year = if group {
+        get("団体名")
+    } else if row.contains_key("学部") && row.contains_key("学年") {
         format!("{} {}", get("学部"), get("学年"))
     } else {
         String::new()
     };
 
+    // ふりがなは個人なら（）で囲む。合作は旧版と同じくそのまま
     let furigana = get("ふりがな").trim().to_string();
-    let furigana = if furigana.is_empty() { furigana } else { format!("（{furigana}）") };
+    let furigana = if furigana.is_empty() || group { furigana } else { format!("（{furigana}）") };
 
     Entry {
         name: get("氏名"),
@@ -222,6 +264,7 @@ fn build_entry(row: &HashMap<&str, &str>) -> Entry {
         resubmission: get("再提出"),
         writer,
         work_name,
+        group,
     }
 }
 
@@ -304,7 +347,11 @@ pub fn review(entry: &Entry) -> Vec<Issue> {
     // はみ出しチェック
     let len = |s: &str| s.chars().count() as f32;
     if len(&entry.department_year) * layout::BIG_SIZE > layout::DEPARTMENT_YEAR_SPACE {
-        push(Severity::Error, "学部", "学部学年が長すぎて枠からはみ出します。".into());
+        if entry.group {
+            push(Severity::Error, "団体名", "団体名が長すぎて枠からはみ出します。".into());
+        } else {
+            push(Severity::Error, "学部", "学部学年が長すぎて枠からはみ出します。".into());
+        }
     }
     let name_height = len(&entry.name) * layout::BIG_SIZE + len(&entry.furigana) * layout::FURIGANA_SIZE;
     if name_height > layout::NAME_SPACE {
@@ -366,6 +413,19 @@ mod tests {
         assert_eq!(e.work_info_exp, "王羲之「蘭亭序」");
         assert_eq!(e.file_name(), "佐久間信之 臨　王羲之　「蘭亭序」.pdf");
         assert!(review(&e).is_empty(), "{:?}", review(&e));
+    }
+
+    #[test]
+    fn group_row() {
+        let csv = "団体名,氏名,ふりがな,作品形式,作品名（創作）,創作の種類
+書道部有志,山田花子,やまだはなこ,創作,春,自由作品
+";
+        let mut sheet = Sheet::parse(csv.as_bytes()).unwrap();
+        assert!(!sheet.is_group()); // 自動では切り替えない
+        sheet.set_group(true);
+        let e = sheet.entry(0);
+        assert_eq!(e.department_year, "書道部有志");
+        assert_eq!(e.furigana, "やまだはなこ"); // 合作は（）を付けない
     }
 
     #[test]

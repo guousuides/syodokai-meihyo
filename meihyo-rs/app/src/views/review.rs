@@ -14,6 +14,12 @@ pub struct State {
 
 /// 名票に使う基本の列（この順で表示）。
 const BASIC: [&str; 8] = ["氏名", "ふりがな", "学部", "学年", "作品形式", "作者名", "創作の種類", "再提出"];
+/// 合作は学部・学年の代わりに団体名。
+const BASIC_GROUP: [&str; 7] = ["団体名", "氏名", "ふりがな", "作品形式", "作者名", "創作の種類", "再提出"];
+
+fn basic(group: bool) -> &'static [&'static str] {
+    if group { &BASIC_GROUP } else { &BASIC }
+}
 const WORK: [&str; 3] = ["作品名", "釈文", "コメント"];
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -99,6 +105,7 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
     let row = app.selected;
     let Some(doc) = &mut app.doc else { return };
     let rinsho = doc.entries[row].is_rinsho();
+    let group = doc.sheet.is_group();
     let issues = doc.issues[row].clone();
 
     theme::card().show(ui, |ui| {
@@ -121,7 +128,7 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
 
             ui.label(RichText::new("基本情報").size(15.0).strong().color(theme::MUTED));
             egui::Grid::new("basic").num_columns(2).spacing([16.0, 10.0]).min_col_width(96.0).show(ui, |ui| {
-                for col in BASIC {
+                for &col in basic(group) {
                     let Some(c) = doc.sheet.column(col) else { continue };
                     field_label(ui, col, flagged(col));
                     if col == "作品形式" {
@@ -155,7 +162,7 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
             });
 
             // 名票に使わない列（反対側の作品形式の列・タイムスタンプなど）
-            let shown: Vec<String> = BASIC
+            let shown: Vec<String> = basic(group)
                 .iter()
                 .map(|s| s.to_string())
                 .chain(WORK.iter().map(|b| work_column(b, rinsho)))
@@ -177,7 +184,7 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
                     });
             }
 
-            let missing: Vec<&str> = BASIC.iter().copied().filter(|c| doc.sheet.column(c).is_none()).collect();
+            let missing: Vec<&str> = basic(group).iter().copied().filter(|c| doc.sheet.column(c).is_none()).collect();
             if !missing.is_empty() {
                 ui.add_space(10.0);
                 ui.horizontal_wrapped(|ui| {
