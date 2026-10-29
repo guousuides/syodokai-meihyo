@@ -4,7 +4,41 @@ Google フォームの CSV から書道展の名票 PDF を作るアプリです
 画面も含めてすべて Rust（[egui](https://github.com/emilk/egui)）で書いています。
 Windows と Mac の両方で動きます。フォントを同梱しているので、どちらでも同じ見た目になります。
 
-## 起動
+## インストール（使う人向け）
+
+**Windows**：PowerShell に次の 1 行を貼り付けて実行します。デスクトップとスタートメニューに「名票作成」ができます。
+
+```powershell
+irm https://raw.githubusercontent.com/guousuides/syodokai-meihyo/main/meihyo-rs/dist/install.ps1 | iex
+```
+
+もう一度実行すると最新版に更新されます。アンインストールは次のとおりです。
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/guousuides/syodokai-meihyo/main/meihyo-rs/dist/install.ps1))) -Uninstall
+```
+
+コマンドを使わない場合は、[リリース](https://github.com/guousuides/syodokai-meihyo/releases/latest) から
+`meihyo-windows.zip` をダウンロードして展開し、`meihyo.exe` をダブルクリックしても使えます。
+
+**Mac**：ターミナルに次の 1 行を貼り付けて実行します。この Mac でビルドするので、初回は 5〜10 分ほどかかります。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/guousuides/syodokai-meihyo/main/meihyo-rs/dist/install.sh | sh
+```
+
+インストール後はターミナルで `meihyo` と入力すると起動します。
+
+### 配布する人向け（新しい版を出すとき）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File dist\package.ps1
+```
+
+`dist\out\meihyo-windows.zip`（exe・ライセンス・使い方・サンプル CSV 入り）ができます。
+これを GitHub のリリースに `meihyo-windows.zip` という名前で添付すると、上のインストールコマンドがその版を入れるようになります。
+
+## 起動（開発中）
 
 **Windows**
 
