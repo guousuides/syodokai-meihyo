@@ -2,14 +2,27 @@
 
 Google フォームの CSV から書道展の名票 PDF を作るアプリです。旧 Python 版（`../meihyo.py`）を作り直したもので、
 画面も含めてすべて Rust（[egui](https://github.com/emilk/egui)）で書いています。
+Windows と Mac の両方で動きます。フォントを同梱しているので、どちらでも同じ見た目になります。
 
 ## 起動
+
+**Windows**
 
 ```
 target\release\meihyo.exe
 ```
 
 ダブルクリックで起動します。CSV を exe にドラッグ＆ドロップしても開けます。
+
+**Mac**
+
+Mac では、その Mac でビルドしてから使います（下の「Mac でのビルド」を参照）。
+
+```sh
+./target/release/meihyo
+```
+
+ターミナルから起動します。`./target/release/meihyo 名票.csv` のように CSV を渡すと、開いた状態で起動します。
 
 ## 画面
 
@@ -56,7 +69,13 @@ target\release\meihyo.exe
 
 ## 設定の保存場所
 
-`%APPDATA%\syodokai\meihyo\config\`（Windows）に、文字調整（`adjustments.json`）と追加フォント（`fonts\`）を保存します。
+文字調整（`adjustments.json`）と追加フォント（`fonts/`）は次の場所に保存します。
+
+- Windows：`%APPDATA%\syodokai\meihyo\config\`
+- Mac：`~/Library/Application Support/jp.syodokai.meihyo/`
+
+「フォント」画面の「この PC から対応フォントを探す」は、Windows では `C:\Windows\Fonts` など、
+Mac では `/System/Library/Fonts`・`/Library/Fonts`・`~/Library/Fonts` を探します。
 
 ## 構成
 
@@ -92,7 +111,18 @@ cargo test -p meihyo-core           # 整形・折り返し・チェックのテ
 
 Windows で Visual Studio Build Tools が無い場合は、MinGW を使う `x86_64-pc-windows-gnu` ツールチェーンでビルドできます。
 
-### iOS について
+### Mac でのビルド
 
-画面を egui にしたため、現在は Windows / macOS のデスクトップ版のみです（egui は iOS を正式にはサポートしていません）。
-`core/` は画面に依存しないので、iOS 版を作る場合もそのまま使えます。
+Mac では Mac 上でビルドします（Windows から Mac 用の実行ファイルは作れません）。
+
+1. Xcode のコマンドラインツールを入れる：`xcode-select --install`
+2. Rust を入れる：<https://rustup.rs> の手順どおり
+3. このフォルダでビルドする：
+
+```sh
+cargo build --release -p meihyo
+```
+
+`target/release/meihyo` ができます。Apple シリコン（M1 以降）と Intel のどちらでも、その Mac 用にビルドされます。
+
+※ Mac でのビルド・動作はまだ確認していません。うまくいかない場合はエラー内容を教えてください。
