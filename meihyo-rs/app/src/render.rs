@@ -65,7 +65,12 @@ pub fn paint_ops(painter: &egui::Painter, view: &View, ops: &[Op], style: &Style
                     view.to_screen(cell.0, cell.1 + asc * size),
                     view.to_screen(cell.0 + size, cell.1 - desc * size),
                 );
-                let drawn = cell_rect.translate(egui::vec2((x - cell.0) * view.scale, -(y - cell.1) * view.scale));
+                // 実際に描かれた字の範囲（回転した字は、回転後の四隅を囲む四角）
+                let width = meihyo_core::char_width(*ch, *size);
+                let drawn = [(0.0, -desc * size), (width, -desc * size), (0.0, asc * size), (width, asc * size)]
+                    .into_iter()
+                    .map(|(lx, ly)| view.to_screen(ox + lx * cos - ly * sin, oy + lx * sin + ly * cos))
+                    .fold(Rect::NOTHING, |r, p| r.union(Rect::from_min_max(p, p)));
                 hits.push(GlyphHit { cell: cell_rect, drawn, ch: *ch, field: *field });
             }
             Op::Text { text: s, x, y, size } => text(painter, view, s, *x, *y, *size, 0.0, style.ink),
@@ -133,17 +138,31 @@ impl Default for Zoom {
     }
 }
 
-#[derive(Default)]
 pub struct PreviewOut {
     /// 押された文字（欄, 文字）
     pub glyph: Option<(Field, char)>,
     /// 全画面ボタンが押された
     pub fullscreen: bool,
+    /// 紙の位置と倍率（上に重ねて描くとき用）
+    pub view: Option<View>,
+    /// 表示している範囲（はみ出さないように描くとき用）
+    pub clip: Rect,
+    /// ドラッグせずに押された位置
+    pub clicked_at: Option<Pos2>,
+    /// カーソルの位置（ドラッグ中は None）
+    pub hover_at: Option<Pos2>,
+}
+
+impl Default for PreviewOut {
+    fn default() -> Self {
+        PreviewOut { glyph: None, fullscreen: false, view: None, clip: Rect::NOTHING, clicked_at: None, hover_at: None }
+    }
 }
 
 /// 拡大・移動できるプレビュー。`page` は描く範囲の大きさ（pt）。
 /// ホイールで拡大縮小、ドラッグで移動、ダブルクリックで全体表示に戻る。
-pub fn zoom_preview(ui: &mut egui::Ui, id_salt: &str, ops: &[Op], page: egui::Vec2, dark: bool, fullscreen_button: bool) -> PreviewOut {
+/// `pick_glyphs` が true なら、文字を押すとその文字を返す（位置調整へ移るため）。
+pub fn zoom_preview(ui: &mut egui::Ui, id_salt: &str, ops: &[Op], page: egui::Vec2, dark: bool, fullscreen_button: bool, pick_glyphs: bool) -> PreviewOut {
     let id = ui.make_persistent_id(id_salt);
     let mut z: Zoom = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let mut out = PreviewOut::default();
@@ -205,6 +224,16 @@ pub fn zoom_preview(ui: &mut egui::Ui, id_salt: &str, ops: &[Op], page: egui::Ve
 
     let view = View { rect: paper, left: 0.0, top: page.y, scale };
     let hits = paint_ops(&painter, &view, ops, &Style::default());
+    out.view = Some(view);
+    out.clip = rect;
+    out.clicked_at = response.clicked().then(|| response.interact_pointer_pos()).flatten();
+    out.hover_at = (!response.dragged()).then(|| response.hover_pos()).flatten();
+    if !pick_glyphs {
+        if response.hovered() && !response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        return out;
+    }
 
     if let Some(pos) = response.hover_pos() {
         if let Some(hit) = hits.iter().find(|h| h.cell.union(h.drawn).contains(pos)) {
@@ -227,5 +256,5 @@ pub fn zoom_preview(ui: &mut egui::Ui, id_salt: &str, ops: &[Op], page: egui::Ve
 /// 名票 1 枚（A4 の左半分）の拡大できるプレビュー。
 pub fn card_preview(ui: &mut egui::Ui, id_salt: &str, entry: &Entry, adj: &Adjustments) -> PreviewOut {
     let ops = meihyo_core::page(entry, None, false, adj);
-    zoom_preview(ui, id_salt, &ops, egui::vec2(HALF_WIDTH, PAGE_HEIGHT), false, true)
+    zoom_preview(ui, id_salt, &ops, egui::vec2(HALF_WIDTH, PAGE_HEIGHT), false, true, true)
 }

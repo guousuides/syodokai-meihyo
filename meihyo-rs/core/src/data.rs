@@ -137,6 +137,8 @@ pub struct Entry {
     pub resubmission: String,
     /// 作者名（チェック用）。
     pub writer: String,
+    /// 作品名（チェック用）。
+    pub work_name: String,
 }
 
 impl Entry {
@@ -178,21 +180,25 @@ fn build_entry(row: &HashMap<&str, &str>) -> Entry {
     let writer = get("作者名");
     let creation_type = get("創作の種類");
 
+    // 作品名がまだ空のとき（白紙から入力中など）は、かぎ括弧も出さない
+    let title = if work_name.is_empty() { String::new() } else { format!("「{work_name}」") };
+
     let work_info_exp = if writer == "無し" {
-        format!("「{work_name}」")
+        title.clone()
     } else if rinsho {
-        format!("{writer}「{work_name}」")
+        format!("{writer}{title}")
     } else {
         String::new()
     };
 
-    let work_info = if writer.is_empty() {
-        format!("{creation_type}　「{work_name}」")
+    let parts: Vec<&str> = if writer.is_empty() {
+        vec![&creation_type, &title]
     } else if writer == "無し" {
-        format!("{work_type}　「{work_name}」")
+        vec![&work_type, &title]
     } else {
-        format!("{work_type}　{writer}　「{work_name}」")
+        vec![&work_type, &writer, &title]
     };
+    let work_info = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("　");
 
     let department_year = if row.contains_key("学部") && row.contains_key("学年") {
         format!("{} {}", get("学部"), get("学年"))
@@ -215,6 +221,7 @@ fn build_entry(row: &HashMap<&str, &str>) -> Entry {
         rinsho_kaisetsu: to_full_width(&get("臨書解説")),
         resubmission: get("再提出"),
         writer,
+        work_name,
     }
 }
 
@@ -283,8 +290,7 @@ pub fn review(entry: &Entry) -> Vec<Issue> {
     if rinsho && entry.writer.trim().is_empty() {
         push(Severity::Warning, "作者名", "臨書なのに作者名が空です。作者がいない場合は「無し」と入れてください。".into());
     }
-    let work_name_empty = entry.work_info.ends_with("「」");
-    if work_name_empty {
+    if entry.work_name.trim().is_empty() {
         push(Severity::Error, &col("作品名"), "作品名が空です。".into());
     }
 

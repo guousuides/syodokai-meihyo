@@ -133,10 +133,10 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
                                     changed = true;
                                 }
                             }
-                            changed |= ui.add(egui::TextEdit::singleline(value).desired_width(120.0)).changed();
+                            changed |= ui.add(egui::TextEdit::singleline(value).id_salt(("field", c)).desired_width(120.0)).changed();
                         });
                     } else {
-                        changed |= text_field(ui, &mut doc.sheet.rows[row][c], false);
+                        changed |= text_field(ui, c, &mut doc.sheet.rows[row][c], false);
                     }
                     ui.end_row();
                 }
@@ -149,7 +149,7 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
                     let col = work_column(base, rinsho);
                     let Some(c) = doc.sheet.column(&col) else { continue };
                     field_label(ui, base, flagged(&col));
-                    changed |= text_field(ui, &mut doc.sheet.rows[row][c], base != "作品名");
+                    changed |= text_field(ui, c, &mut doc.sheet.rows[row][c], base != "作品名");
                     ui.end_row();
                 }
             });
@@ -170,7 +170,7 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
                             for c in others {
                                 ui.label(RichText::new(&doc.sheet.headers[c]).color(theme::MUTED));
                                 let multiline = doc.sheet.rows[row][c].contains('\n');
-                                changed |= text_field(ui, &mut doc.sheet.rows[row][c], multiline);
+                                changed |= text_field(ui, c, &mut doc.sheet.rows[row][c], multiline);
                                 ui.end_row();
                             }
                         });
@@ -208,12 +208,14 @@ fn field_label(ui: &mut egui::Ui, text: &str, severity: Option<Severity>) {
     ui.label(RichText::new(format!("{mark}{text}")).color(color));
 }
 
-fn text_field(ui: &mut egui::Ui, value: &mut String, multiline: bool) -> bool {
+/// 入力欄。ID を列番号で固定して、チェック結果の増減で配置が動いても入力中の欄が変わらないようにする。
+fn text_field(ui: &mut egui::Ui, column: usize, value: &mut String, multiline: bool) -> bool {
     let width = ui.available_width().max(200.0);
     let edit = if multiline {
         egui::TextEdit::multiline(value).desired_rows(3)
     } else {
         egui::TextEdit::singleline(value)
-    };
+    }
+    .id_salt(("field", column));
     ui.add(edit.desired_width(width).margin(egui::vec2(10.0, 8.0))).changed()
 }

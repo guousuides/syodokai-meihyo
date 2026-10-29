@@ -269,6 +269,48 @@ fn draw_card(p: &mut Painter, e: &Entry, ox: f32) {
     p.horizontal_wrap(&e.work_info_exp, 150.0 + ox, bottom(190.0), 14.0, 25, true);
 }
 
+/// 名票の欄（直接入力モードで、押した場所からどの欄かを決めるのに使う）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Region {
+    DepartmentYear,
+    Name,
+    WorkInfo,
+    Shakubun,
+    Comment,
+    /// 下段の法帖名（作者名・作品名から自動で入る）
+    Bottom,
+}
+
+impl Region {
+    /// Tab で移る順（右の列から左へ、名票を書く順）
+    pub const ORDER: [Region; 5] = [Region::DepartmentYear, Region::Name, Region::WorkInfo, Region::Shakubun, Region::Comment];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Region::DepartmentYear => "学部・学年",
+            Region::Name => "氏名・ふりがな",
+            Region::WorkInfo => "作品情報",
+            Region::Shakubun => "釈文",
+            Region::Comment => "コメント",
+            Region::Bottom => "法帖名",
+        }
+    }
+}
+
+/// 1 人分の名票（`page(entry, None, ..)` で描く左側）の各欄の範囲。(欄, [左, 下, 右, 上]) pt。
+pub fn regions() -> Vec<(Region, [f32; 4])> {
+    let ox = OFFSET_LEFT;
+    let (top, mid, bottom_top) = (TOP_Y + TOP_HEIGHT, TOP_Y + 290.0, BOTTOM_Y + BOTTOM_HEIGHT);
+    vec![
+        (Region::DepartmentYear, [236.0 + ox, mid, 280.0 + ox, top]),
+        (Region::Name, [236.0 + ox, TOP_Y, 280.0 + ox, mid]),
+        (Region::WorkInfo, [192.0 + ox, TOP_Y, 236.0 + ox, top]),
+        (Region::Shakubun, [120.0 + ox, TOP_Y, 192.0 + ox, top]),
+        (Region::Comment, [20.0 + ox, TOP_Y, 120.0 + ox, top]),
+        (Region::Bottom, [20.0 + ox, BOTTOM_Y, 280.0 + ox, bottom_top]),
+    ]
+}
+
 /// 1 ページ分の描画命令。`right` が None なら左側だけ（個別出力）。
 pub fn page(left: &Entry, right: Option<&Entry>, with_center_line: bool, adj: &Adjustments) -> Vec<Op> {
     let mut p = Painter { ops: Vec::new(), adj };

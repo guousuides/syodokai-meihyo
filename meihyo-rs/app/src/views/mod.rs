@@ -1,6 +1,7 @@
 //! 各画面。
 
 pub mod adjust;
+pub mod direct;
 pub mod fonts;
 pub mod overview;
 pub mod review;

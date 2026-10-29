@@ -13,6 +13,7 @@ use crate::views;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Overview,
+    Direct,
     Review,
     Table,
     Adjust,
@@ -96,6 +97,7 @@ pub struct App {
     pub review: views::review::State,
     pub table: views::table::State,
     pub adjust: views::adjust::State,
+    pub direct: views::direct::State,
     pub fonts: fonts::Store,
     pub fonts_view: views::fonts::State,
     /// 全画面プレビュー中か（true なら 2 人分の印刷イメージ）
@@ -132,6 +134,7 @@ impl App {
             review: Default::default(),
             table: Default::default(),
             adjust: Default::default(),
+            direct: Default::default(),
             fonts,
             fonts_view: Default::default(),
             fullscreen: None,
@@ -229,7 +232,7 @@ impl App {
                     (ops, egui::vec2(meihyo_core::HALF_WIDTH, meihyo_core::PAGE_HEIGHT))
                 };
                 let id = if two_up { "full_two" } else { "full_one" };
-                glyph = crate::render::zoom_preview(ui, id, &ops, page, true, false).glyph;
+                glyph = crate::render::zoom_preview(ui, id, &ops, page, true, false, true).glyph;
             });
 
         if ui.input(|i| i.key_pressed(egui::Key::ArrowRight)) && first + step < n {
@@ -302,22 +305,26 @@ impl App {
         match action {
             Pending::Open(path) => self.open(path),
             Pending::New => {
-                let sheet = Sheet {
-                    headers: meihyo_core::STANDARD_COLUMNS.iter().map(|s| s.to_string()).collect(),
-                    rows: Vec::new(),
-                };
-                let mut doc = Doc::new(sheet, None);
-                doc.sheet.rows.push(doc.sheet.empty_row());
-                doc.edited();
-                self.doc = Some(doc);
-                self.selected = 0;
-                self.mode = Mode::Review;
-                self.info("新しい CSV を作りました。レビュー画面で入力できます。");
+                // 白紙の名票は直接入力の画面で 1 枚目を用意する
+                self.new_document();
+                self.mode = Mode::Direct;
+                self.info("新しい CSV を作りました。名票の欄を押して入力してください。");
             }
             Pending::Close => {
                 self.allow_close = true;
             }
         }
+    }
+
+    /// 空の CSV（標準の列だけ）を用意する。
+    pub fn new_document(&mut self) {
+        let sheet = Sheet {
+            headers: meihyo_core::STANDARD_COLUMNS.iter().map(|s| s.to_string()).collect(),
+            rows: Vec::new(),
+        };
+        self.doc = Some(Doc::new(sheet, None));
+        self.selected = 0;
+        self.table = Default::default();
     }
 
     pub fn open_path(&mut self, path: PathBuf) {
@@ -443,6 +450,7 @@ impl App {
                         "名票",
                         vec![
                             (Mode::Overview, "一覧・PDF 出力", count.map(|n| (format!("{n}"), theme::MUTED))),
+                            (Mode::Direct, "名票に直接入力", None),
                             (Mode::Review, "レビュー", (flagged > 0).then(|| (format!("{flagged}"), theme::WARN))),
                             (Mode::Table, "表で編集", None),
                         ],
@@ -594,6 +602,8 @@ impl eframe::App for App {
             .show(ui, |ui| {
                 if self.mode == Mode::Adjust {
                     views::adjust::show(self, ui);
+                } else if self.mode == Mode::Direct {
+                    views::direct::show(self, ui);
                 } else if self.mode == Mode::Fonts {
                     views::fonts::show(self, ui);
                 } else if self.doc.is_none() {
@@ -603,7 +613,7 @@ impl eframe::App for App {
                         Mode::Overview => views::overview::show(self, ui),
                         Mode::Review => views::review::show(self, ui),
                         Mode::Table => views::table::show(self, ui),
-                        Mode::Adjust | Mode::Fonts => unreachable!(),
+                        Mode::Adjust | Mode::Fonts | Mode::Direct => unreachable!(),
                     }
                 }
             });

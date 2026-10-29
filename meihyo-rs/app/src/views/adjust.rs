@@ -210,7 +210,15 @@ fn canvas(app: &mut App, ui: &mut egui::Ui) {
     let hits = render::paint_ops(&painter, &view, &ops, &style);
 
     // --- 操作 ---
-    let hit_at = |pos: egui::Pos2| hits.iter().find(|h| h.drawn.expand(2.0).contains(pos)).or_else(|| hits.iter().find(|h| h.cell.contains(pos)));
+    // 文字が重なっているときは、選択中の文字 → 指に近い文字 の順で選ぶ
+    let hit_at = |pos: egui::Pos2| {
+        let over: Vec<_> = hits.iter().filter(|h| h.drawn.expand(2.0).contains(pos)).collect();
+        over.iter()
+            .find(|h| Some(h.ch) == selected && h.field == field)
+            .or_else(|| over.iter().min_by(|a, b| a.drawn.center().distance(pos).total_cmp(&b.drawn.center().distance(pos))))
+            .copied()
+            .or_else(|| hits.iter().find(|h| h.cell.contains(pos)))
+    };
     if let Some(pos) = response.hover_pos() {
         if let Some(h) = hit_at(pos) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);

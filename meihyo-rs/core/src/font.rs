@@ -81,6 +81,11 @@ pub fn text_width(text: &str, size: f32) -> f32 {
     text.chars().map(advance).sum::<f32>() * size
 }
 
+/// 1 文字の送り幅（pt）。
+pub fn char_width(c: char, size: f32) -> f32 {
+    advance(c) * size
+}
+
 /// 文字サイズに対する (ベースラインから上の高さ, 下の深さ) の比率。字のマスを描くのに使う。
 pub fn em_box_ratio() -> (f32, f32) {
     let face = base();
