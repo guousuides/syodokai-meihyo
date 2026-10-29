@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke};
-use meihyo_core::{Adj, Adjustments, Field, Op, HALF_WIDTH, PAGE_HEIGHT};
+use meihyo_core::{Adj, Adjustments, Field, Op};
 
 use crate::app::App;
 use crate::render::{self, View};
@@ -157,7 +157,8 @@ fn canvas(app: &mut App, ui: &mut egui::Ui) {
     // 描く内容と表示範囲（pt）
     let (ops, bounds) = if app.adjust.whole_card {
         let entry = app.selected_entry().cloned().unwrap();
-        (meihyo_core::page(&entry, None, false, &app.adj), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(HALF_WIDTH, PAGE_HEIGHT)))
+        let (w, h) = meihyo_core::card_size(entry.kind);
+        (meihyo_core::page(&entry, None, false, &app.adj), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(w, h)))
     } else {
         let text = app.adjust.samples.get(&field).cloned().unwrap_or_default();
         let ops = meihyo_core::field_sample(field, &text, &app.adj);

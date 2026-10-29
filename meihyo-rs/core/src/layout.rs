@@ -5,7 +5,7 @@
 //! このファイルの `draw_card` を書き換える。
 
 use crate::adjust::{Adj, Adjustments, Field};
-use crate::data::Entry;
+use crate::data::{CardKind, Entry};
 use crate::font;
 
 // ==========================================
@@ -74,6 +74,50 @@ impl Painter<'_> {
     fn glyph(&mut self, ch: char, x: f32, y: f32, size: f32, field: Field, a: Adj) {
         let angle = self.adj.angle(&a, ch);
         self.ops.push(Op::Glyph { ch, x: x + a.x, y: y + a.y, size, angle, cell: (x, y), field });
+    }
+
+    /// 新入生の名票の縦書き（旧 newbie.py）。折り返し・ぶら下げ付き。
+    /// `small_in_parens` なら（…）の中を `small` の大きさで、列の中央に寄せて描く（ふりがな用）。
+    #[allow(clippy::too_many_arguments)]
+    fn freshman_text(&mut self, text: &str, x: f32, y: f32, size: f32, small: f32, spacing: f32, max_chars: usize, line_spacing: f32, small_in_parens: bool) {
+        let (mut cx, mut cy, mut count) = (x, y, 0usize);
+        let mut in_parens = false;
+        for ch in text.chars() {
+            if ch == '\n' {
+                cx -= line_spacing;
+                cy = y;
+                count = 0;
+                continue;
+            }
+            if small_in_parens && ch == '（' {
+                in_parens = true;
+            }
+            let fs = if in_parens { small } else { size };
+            let overflow = count >= max_chars;
+            let hanging = overflow && LEADING_PROHIBITED.contains(&ch);
+            if overflow && !hanging {
+                cx -= line_spacing;
+                cy = y;
+                count = 0;
+            }
+            let has_hanging = self.adj.tables.get(&Field::Hanging).is_some_and(|t| t.contains_key(&ch));
+            let field = if hanging && has_hanging { Field::Hanging } else { Field::Freshman };
+            let a = self.adj.get(field, ch);
+            let dx = (size - fs) / 2.0; // 小さい字を列の中央へ
+            let gy = if hanging { cy + fs * spacing } else { cy };
+            self.glyph(ch, cx + dx, gy, fs, field, a);
+            if hanging {
+                cx -= line_spacing;
+                cy = y;
+                count = 0;
+            } else {
+                cy -= fs * spacing;
+                count += 1;
+            }
+            if ch == '）' {
+                in_parens = false;
+            }
+        }
     }
 
     /// 1 行の縦書き（折り返しなし）。
@@ -269,6 +313,78 @@ fn draw_card(p: &mut Painter, e: &Entry, ox: f32) {
     p.horizontal_wrap(&e.work_info_exp, 150.0 + ox, bottom(190.0), 14.0, 25, true);
 }
 
+// ==========================================
+// 新入生の名票（A4 横に 3 人。旧 newbie.py）
+// ==========================================
+
+/// A4 横の大きさ（pt）
+pub const LANDSCAPE_WIDTH: f32 = PAGE_HEIGHT;
+pub const LANDSCAPE_HEIGHT: f32 = PAGE_WIDTH;
+const F_SECTION_W: f32 = LANDSCAPE_WIDTH / 3.0;
+const F_RECT_W: f32 = 235.32;
+const F_RECT_H: f32 = 511.5;
+const F_OFFSET_X: f32 = (F_SECTION_W - F_RECT_W) / 2.0;
+const F_START_Y: f32 = (LANDSCAPE_HEIGHT - F_RECT_H) / 2.0;
+const F_TOP: f32 = F_START_Y + F_RECT_H;
+/// 個人情報・作品名が 1 列に入る字数
+pub const FRESHMAN_MAX_CHARS: usize = 20;
+pub const FRESHMAN_COMMENT_MAX_CHARS: usize = 45;
+/// コメントが入る行数（x=90 から 15pt ずつ左へ、枠の左端まで）
+pub const FRESHMAN_COMMENT_MAX_LINES: usize = 7;
+
+/// 個人情報の列に書く文字列「学部学年　氏名（ふりがな）」。
+pub fn freshman_personal(e: &Entry) -> String {
+    format!("{}　{}{}", e.department_year, e.name, e.furigana)
+}
+
+fn draw_freshman(p: &mut Painter, e: &Entry, rect_x: f32) {
+    p.rect(rect_x, F_START_Y, F_RECT_W, F_RECT_H);
+    p.freshman_text(&freshman_personal(e), rect_x + 190.0, F_TOP - 30.0, 14.0, 10.0, 1.0, FRESHMAN_MAX_CHARS, 25.0, true);
+    p.freshman_text(&e.work_name, rect_x + 142.5, F_TOP - 60.0, 14.0, 14.0, 1.0, FRESHMAN_MAX_CHARS, 25.0, false);
+    p.freshman_text(&e.comment, rect_x + 90.0, F_TOP - 20.0, 10.0, 10.0, 1.1, FRESHMAN_COMMENT_MAX_CHARS, 15.0, false);
+}
+
+/// 名票 1 枚を描く範囲の大きさ（pt）。個人・合作は A4 縦の半分、新入生は A4 横の 3 分の 1。
+pub fn card_size(kind: CardKind) -> (f32, f32) {
+    match kind {
+        CardKind::Freshman => (F_SECTION_W, LANDSCAPE_HEIGHT),
+        _ => (HALF_WIDTH, PAGE_HEIGHT),
+    }
+}
+
+/// 印刷 1 ページに並ぶ人数。
+pub fn per_page(kind: CardKind) -> usize {
+    if kind == CardKind::Freshman { 3 } else { 2 }
+}
+
+/// 印刷 1 ページ分（`entries` は 1 ページに並ぶ人。最大 `per_page` 人）。描画命令とページの大きさを返す。
+pub fn print_page(entries: &[Entry], adj: &Adjustments) -> (Vec<Op>, f32, f32) {
+    let Some(first) = entries.first() else { return (Vec::new(), PAGE_WIDTH, PAGE_HEIGHT) };
+    if !first.is_freshman() {
+        return (page(first, entries.get(1), true, adj), PAGE_WIDTH, PAGE_HEIGHT);
+    }
+    let mut p = Painter { ops: Vec::new(), adj };
+    for (i, e) in entries.iter().take(3).enumerate() {
+        draw_freshman(&mut p, e, F_SECTION_W * i as f32 + F_OFFSET_X);
+    }
+    // 切り取り用の区切り線
+    for j in 0..entries.len().min(3).saturating_sub(1) {
+        let x = F_SECTION_W * (j + 1) as f32;
+        p.line(x, 0.0, x, LANDSCAPE_HEIGHT, 0.5, 0.5, Some((2.0, 4.0)));
+    }
+    (p.ops, LANDSCAPE_WIDTH, LANDSCAPE_HEIGHT)
+}
+
+/// 1 人 1 ファイルのときの 1 ページ（新入生は A4 横の中央に 1 枚）。
+pub fn individual_page(e: &Entry, adj: &Adjustments) -> (Vec<Op>, f32, f32) {
+    if !e.is_freshman() {
+        return (page(e, None, false, adj), PAGE_WIDTH, PAGE_HEIGHT);
+    }
+    let mut p = Painter { ops: Vec::new(), adj };
+    draw_freshman(&mut p, e, (LANDSCAPE_WIDTH - F_RECT_W) / 2.0);
+    (p.ops, LANDSCAPE_WIDTH, LANDSCAPE_HEIGHT)
+}
+
 /// 名票の欄（直接入力モードで、押した場所からどの欄かを決めるのに使う）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Region {
@@ -284,6 +400,12 @@ pub enum Region {
 impl Region {
     /// Tab で移る順（右の列から左へ、名票を書く順）
     pub const ORDER: [Region; 5] = [Region::DepartmentYear, Region::Name, Region::WorkInfo, Region::Shakubun, Region::Comment];
+    /// 新入生の名票は 個人情報（Name）・作品名（WorkInfo）・コメントの 3 つ
+    pub const FRESHMAN_ORDER: [Region; 3] = [Region::Name, Region::WorkInfo, Region::Comment];
+
+    pub fn order(kind: CardKind) -> &'static [Region] {
+        if kind == CardKind::Freshman { &Self::FRESHMAN_ORDER } else { &Self::ORDER }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -298,7 +420,15 @@ impl Region {
 }
 
 /// 1 人分の名票（`page(entry, None, ..)` で描く左側）の各欄の範囲。(欄, [左, 下, 右, 上]) pt。
-pub fn regions() -> Vec<(Region, [f32; 4])> {
+pub fn regions(kind: CardKind) -> Vec<(Region, [f32; 4])> {
+    if kind == CardKind::Freshman {
+        let x = F_OFFSET_X;
+        return vec![
+            (Region::Name, [x + 170.0, F_START_Y, x + F_RECT_W, F_TOP]),
+            (Region::WorkInfo, [x + 120.0, F_START_Y, x + 170.0, F_TOP]),
+            (Region::Comment, [x, F_START_Y, x + 120.0, F_TOP]),
+        ];
+    }
     let ox = OFFSET_LEFT;
     let (top, mid, bottom_top) = (TOP_Y + TOP_HEIGHT, TOP_Y + 290.0, BOTTOM_Y + BOTTOM_HEIGHT);
     vec![
@@ -312,7 +442,15 @@ pub fn regions() -> Vec<(Region, [f32; 4])> {
 }
 
 /// 欄の 1 文字目のマス（左下・ベースライン）と文字サイズ。空の欄にカーソルを出すのに使う。
-pub fn region_start(region: Region) -> (f32, f32, f32) {
+pub fn region_start(kind: CardKind, region: Region) -> (f32, f32, f32) {
+    if kind == CardKind::Freshman {
+        let x = F_OFFSET_X;
+        return match region {
+            Region::WorkInfo => (x + 142.5, F_TOP - 60.0, 14.0),
+            Region::Comment => (x + 90.0, F_TOP - 20.0, 10.0),
+            _ => (x + 190.0, F_TOP - 30.0, 14.0),
+        };
+    }
     let ox = OFFSET_LEFT;
     match region {
         Region::DepartmentYear => (250.0 + ox, top(780.0), BIG_SIZE),
@@ -325,8 +463,13 @@ pub fn region_start(region: Region) -> (f32, f32, f32) {
 }
 
 /// 1 ページ分の描画命令。`right` が None なら左側だけ（個別出力）。
+/// 新入生の名票は `card_size` の範囲に 1 枚だけ描く（`right`・`with_center_line` は使わない）。
 pub fn page(left: &Entry, right: Option<&Entry>, with_center_line: bool, adj: &Adjustments) -> Vec<Op> {
     let mut p = Painter { ops: Vec::new(), adj };
+    if left.is_freshman() {
+        draw_freshman(&mut p, left, F_OFFSET_X);
+        return p.ops;
+    }
     draw_card(&mut p, left, OFFSET_LEFT);
     if let Some(r) = right {
         draw_card(&mut p, r, OFFSET_RIGHT);
@@ -350,6 +493,7 @@ pub fn field_sample(field: Field, text: &str, adj: &Adjustments) -> Vec<Op> {
         }
         Field::Body => p.vertical_wrap(text, 0.0, 0.0, BODY_SIZE, BODY_MAX_CHARS, BODY_LINE_SPACING),
         Field::Hanging => p.vertical_wrap(text, 0.0, 0.0, BODY_SIZE, 4, BODY_LINE_SPACING),
+        Field::Freshman => p.freshman_text(text, 0.0, 0.0, 14.0, 10.0, 1.0, FRESHMAN_MAX_CHARS, 25.0, true),
     }
     p.ops
 }

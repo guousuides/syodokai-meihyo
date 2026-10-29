@@ -48,13 +48,49 @@ pub const GROUP_COLUMNS: [&str; 14] = [
     "再提出",
 ];
 
+/// 新入生の名票の Google フォームで使う列（旧 newbie.py）。
+pub const FRESHMAN_COLUMNS: [&str; 9] = ["タイムスタンプ", "学部", "学年", "姓", "名", "ふりがな(姓)", "ふりがな(名)", "作品名", "コメント"];
+
+/// 名票の種類（画面の「作成モード」で切り替える）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CardKind {
+    /// 個人（学部・学年、ふりがなは（）付き）
+    #[default]
+    Personal,
+    /// 合作（団体名、ふりがなは（）なし。旧 galtusaku.py）
+    Group,
+    /// 新入生（A4 横に 3 人。個人情報・作品名・コメントだけ。旧 newbie.py）
+    Freshman,
+}
+
+impl CardKind {
+    pub const ALL: [CardKind; 3] = [CardKind::Personal, CardKind::Group, CardKind::Freshman];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CardKind::Personal => "個人",
+            CardKind::Group => "合作",
+            CardKind::Freshman => "新入生",
+        }
+    }
+
+    /// 新しく作るときの列。
+    pub fn columns(self) -> &'static [&'static str] {
+        match self {
+            CardKind::Personal => &STANDARD_COLUMNS,
+            CardKind::Group => &GROUP_COLUMNS,
+            CardKind::Freshman => &FRESHMAN_COLUMNS,
+        }
+    }
+}
+
 /// CSV の表そのもの。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Sheet {
     pub headers: Vec<String>,
     pub rows: Vec<Vec<String>>,
-    /// 合作として作るか（画面のトグルで切り替える。CSV には保存しない）
-    pub group: bool,
+    /// 名票の種類（画面のトグルで切り替える。CSV には保存しない）
+    pub kind: CardKind,
 }
 
 impl Sheet {
@@ -72,12 +108,9 @@ impl Sheet {
             .map(|h| h.trim().to_string())
             .collect();
 
-        for required in ["氏名", "作品形式"] {
-            if !headers.iter().any(|h| h == required) {
-                return Err(format!(
-                    "CSV に「{required}」列がありません。Google フォームから書き出した CSV か確認してください。"
-                ));
-            }
+        // 氏名は「氏名」1 列か、新入生のフォームの「姓」「名」
+        if !headers.iter().any(|h| h == "氏名" || h == "姓") {
+            return Err("CSV に「氏名」（または「姓」）列がありません。Google フォームから書き出した CSV か確認してください。".into());
         }
 
         let mut rows = Vec::new();
@@ -90,7 +123,7 @@ impl Sheet {
             }
             rows.push(row);
         }
-        Ok(Sheet { headers, rows, group: false })
+        Ok(Sheet { headers, rows, kind: CardKind::Personal })
     }
 
     /// UTF-8（BOM 付き・Excel でも文字化けしない）の CSV にする。
@@ -125,17 +158,19 @@ impl Sheet {
 
     /// 合作として作っているか。
     pub fn is_group(&self) -> bool {
-        self.group
+        self.kind == CardKind::Group
     }
 
-    /// 個人／合作を切り替える。使う列（学部・学年／団体名）がなければ足す。入力済みの内容は消さない。
-    pub fn set_group(&mut self, group: bool) {
-        self.group = group;
-        if group {
-            self.ensure_column("団体名");
-        } else {
-            self.ensure_column("学部");
-            self.ensure_column("学年");
+    /// 名票の種類を切り替える。使う列がなければ足す。入力済みの内容は消さない。
+    pub fn set_kind(&mut self, kind: CardKind) {
+        self.kind = kind;
+        let needed: &[&str] = match kind {
+            CardKind::Personal => &["学部", "学年"],
+            CardKind::Group => &["団体名"],
+            CardKind::Freshman => &["学部", "学年", "姓", "名", "ふりがな(姓)", "ふりがな(名)", "作品名", "コメント"],
+        };
+        for c in needed {
+            self.ensure_column(c);
         }
     }
 
@@ -146,7 +181,7 @@ impl Sheet {
             .map(String::as_str)
             .zip(self.rows[row].iter().map(String::as_str))
             .collect();
-        build_entry(&map, self.is_group())
+        build_entry(&map, self.kind)
     }
 
     pub fn entries(&self) -> Vec<Entry> {
@@ -171,8 +206,8 @@ pub struct Entry {
     pub rinsho_kaisetsu: String,
     /// 「再提出」「２回以上」などをそのまま保持。
     pub resubmission: String,
-    /// 合作か。
-    pub group: bool,
+    /// 名票の種類。
+    pub kind: CardKind,
     /// 作者名（チェック用）。
     pub writer: String,
     /// 作品名（チェック用）。
@@ -182,6 +217,14 @@ pub struct Entry {
 impl Entry {
     pub fn is_rinsho(&self) -> bool {
         self.work_type == "臨"
+    }
+
+    pub fn is_group(&self) -> bool {
+        self.kind == CardKind::Group
+    }
+
+    pub fn is_freshman(&self) -> bool {
+        self.kind == CardKind::Freshman
     }
 
     /// 個別出力時のファイル名。
@@ -208,8 +251,12 @@ pub fn work_column(base: &str, rinsho: bool) -> String {
     format!("{base}（{}）", if rinsho { "臨書" } else { "創作" })
 }
 
-fn build_entry(row: &HashMap<&str, &str>, group: bool) -> Entry {
+fn build_entry(row: &HashMap<&str, &str>, kind: CardKind) -> Entry {
     let get = |key: &str| row.get(key).map(|v| v.to_string()).unwrap_or_default();
+    if kind == CardKind::Freshman {
+        return build_freshman(row);
+    }
+    let group = kind == CardKind::Group;
 
     let work_type = get("作品形式");
     let rinsho = work_type == "臨";
@@ -264,7 +311,39 @@ fn build_entry(row: &HashMap<&str, &str>, group: bool) -> Entry {
         resubmission: get("再提出"),
         writer,
         work_name,
-        group,
+        kind,
+    }
+}
+
+/// 新入生の名票（旧 newbie.py の preprocess_data）。
+fn build_freshman(row: &HashMap<&str, &str>) -> Entry {
+    // 半角の（）は全角に
+    let get = |key: &str| row.get(key).map(|v| v.replace('(', "（").replace(')', "）")).unwrap_or_default();
+    let has = |key: &str| row.contains_key(key);
+    // 姓・名に分かれていればつなげる（なければ「氏名」「ふりがな」の 1 列）
+    let name = if has("姓") || has("名") { format!("{}{}", get("姓"), get("名")) } else { get("氏名") };
+    let furigana = if has("ふりがな(姓)") || has("ふりがな(名)") {
+        format!("{}{}", get("ふりがな(姓)"), get("ふりがな(名)"))
+    } else {
+        get("ふりがな")
+    };
+    let furigana = furigana.trim().to_string();
+    let furigana = if furigana.is_empty() || (furigana.starts_with('（') && furigana.ends_with('）')) {
+        furigana
+    } else {
+        format!("（{furigana}）")
+    };
+    let work_name = get("作品名");
+    Entry {
+        name,
+        furigana,
+        department_year: format!("{}{}", get("学部"), get("学年")),
+        work_info: work_name.clone(),
+        comment: get("コメント"),
+        resubmission: get("再提出"),
+        work_name,
+        kind: CardKind::Freshman,
+        ..Default::default()
     }
 }
 
@@ -317,6 +396,9 @@ pub struct Issue {
 
 /// 1 人分の入力をチェックする。
 pub fn review(entry: &Entry) -> Vec<Issue> {
+    if entry.is_freshman() {
+        return review_freshman(entry);
+    }
     let mut issues = Vec::new();
     let mut push = |severity, column: &str, message: String| {
         issues.push(Issue { severity, column: column.to_string(), message });
@@ -347,7 +429,7 @@ pub fn review(entry: &Entry) -> Vec<Issue> {
     // はみ出しチェック
     let len = |s: &str| s.chars().count() as f32;
     if len(&entry.department_year) * layout::BIG_SIZE > layout::DEPARTMENT_YEAR_SPACE {
-        if entry.group {
+        if entry.is_group() {
             push(Severity::Error, "団体名", "団体名が長すぎて枠からはみ出します。".into());
         } else {
             push(Severity::Error, "学部", "学部学年が長すぎて枠からはみ出します。".into());
@@ -388,6 +470,48 @@ pub fn review(entry: &Entry) -> Vec<Issue> {
     issues
 }
 
+/// 新入生の名票のチェック（姓・名・作品名・コメントの列で知らせる）。
+fn review_freshman(entry: &Entry) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    let mut push = |severity, column: &str, message: String| {
+        issues.push(Issue { severity, column: column.to_string(), message });
+    };
+    if entry.name.trim().is_empty() {
+        push(Severity::Error, "姓", "氏名が空です。".into());
+    }
+    if entry.work_name.trim().is_empty() {
+        push(Severity::Error, "作品名", "作品名が空です。".into());
+    }
+    let furi = entry.furigana.trim_start_matches('（').trim_end_matches('）');
+    if furi.is_empty() {
+        push(Severity::Warning, "ふりがな(姓)", "ふりがなが空です。".into());
+    } else if let Some(c) = furi.chars().find(|c| !is_hiragana_like(*c)) {
+        push(Severity::Warning, "ふりがな(姓)", format!("ふりがなにひらがな以外の文字「{c}」があります。"));
+    }
+    // 1 列に収まる字数（旧版と同じく 20 字で折り返す）
+    let personal = layout::freshman_personal(entry);
+    let lines = layout::wrap_count(&personal, layout::FRESHMAN_MAX_CHARS) + 1;
+    if lines > 1 {
+        push(Severity::Warning, "姓", "学部学年・氏名・ふりがなが 1 列に収まらず、2 列になります。".into());
+    }
+    let lines = layout::wrap_count(&entry.work_name, layout::FRESHMAN_MAX_CHARS) + 1;
+    if lines > 1 {
+        push(Severity::Warning, "作品名", "作品名が 1 列に収まらず、2 列になります。".into());
+    }
+    let lines = layout::wrap_count(&entry.comment, layout::FRESHMAN_COMMENT_MAX_CHARS) + 1;
+    if lines > layout::FRESHMAN_COMMENT_MAX_LINES {
+        push(Severity::Error, "コメント", format!("コメントが {lines} 行になり、枠（{} 行）からはみ出します。", layout::FRESHMAN_COMMENT_MAX_LINES));
+    }
+    for (column, text) in [("姓", &personal), ("作品名", &entry.work_name), ("コメント", &entry.comment)] {
+        let missing: String = text.chars().filter(|c| !c.is_whitespace() && !font::has_glyph(*c)).collect();
+        if !missing.is_empty() {
+            push(Severity::Error, column, format!("フォントにない文字があり、PDF で表示されません：{missing}（「フォント」画面で対応フォントを追加できます）"));
+        }
+    }
+    issues.sort_by_key(|i| i.severity);
+    issues
+}
+
 fn is_hiragana_like(c: char) -> bool {
     matches!(c, 'ぁ'..='ゖ' | 'ー' | '・' | '　' | ' ' | 'ゝ' | 'ゞ')
 }
@@ -422,10 +546,25 @@ mod tests {
 ";
         let mut sheet = Sheet::parse(csv.as_bytes()).unwrap();
         assert!(!sheet.is_group()); // 自動では切り替えない
-        sheet.set_group(true);
+        sheet.set_kind(CardKind::Group);
         let e = sheet.entry(0);
         assert_eq!(e.department_year, "書道部有志");
         assert_eq!(e.furigana, "やまだはなこ"); // 合作は（）を付けない
+    }
+
+    #[test]
+    fn freshman_row() {
+        let csv = "学部,学年,姓,名,ふりがな(姓),ふりがな(名),作品名,コメント
+文学部,一年,山田,太郎,やまだ,たろう,飛(とぶ),楽しかった
+";
+        let mut sheet = Sheet::parse(csv.as_bytes()).unwrap();
+        sheet.set_kind(CardKind::Freshman);
+        let e = sheet.entry(0);
+        assert_eq!(e.department_year, "文学部一年");
+        assert_eq!(e.name, "山田太郎");
+        assert_eq!(e.furigana, "（やまだたろう）");
+        assert_eq!(e.work_name, "飛（とぶ）"); // 半角の（）は全角に
+        assert!(review(&e).is_empty(), "{:?}", review(&e));
     }
 
     #[test]

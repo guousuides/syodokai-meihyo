@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Sense, Stroke};
-use meihyo_core::{Adjustments, Entry, Issue, Severity, Sheet};
+use meihyo_core::{Adjustments, CardKind, Entry, Issue, Severity, Sheet};
 
 use crate::fonts;
 use crate::theme;
@@ -82,8 +82,7 @@ pub struct Status {
 #[derive(Clone)]
 enum Pending {
     Open(Option<PathBuf>),
-    /// true なら合作
-    New(bool),
+    New(CardKind),
     Close,
 }
 
@@ -104,7 +103,7 @@ pub struct App {
     /// 全画面プレビュー中か（true なら 2 人分の印刷イメージ）
     pub fullscreen: Option<bool>,
     /// 作成モード（true なら合作）。左のメニューで切り替える
-    pub group_mode: bool,
+    pub kind: CardKind,
     pending: Option<Pending>,
     allow_close: bool,
 }
@@ -141,7 +140,7 @@ impl App {
             fonts,
             fonts_view: Default::default(),
             fullscreen: None,
-            group_mode: false,
+            kind: CardKind::Personal,
             pending: None,
             allow_close: false,
         }
@@ -188,8 +187,10 @@ impl App {
             return;
         };
         let n = doc.entries.len();
-        let step = if two_up { 2 } else { 1 };
-        let first = if two_up { self.selected / 2 * 2 } else { self.selected };
+        // 印刷イメージは 1 ページに並ぶ人数ずつ（個人・合作は 2 人、新入生は 3 人）
+        let per_page = meihyo_core::per_page(doc.sheet.kind);
+        let step = if two_up { per_page } else { 1 };
+        let first = if two_up { self.selected / per_page * per_page } else { self.selected };
         let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
         let mut next = None;
         let mut toggle = false;
@@ -204,7 +205,7 @@ impl App {
                         next = Some(first.saturating_sub(step));
                     }
                     let names = if two_up {
-                        doc.entries[first..(first + 2).min(n)].iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join("・")
+                        doc.entries[first..(first + per_page).min(n)].iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join("・")
                     } else {
                         doc.entries[first].name.clone()
                     };
@@ -218,7 +219,8 @@ impl App {
                     if ui.selectable_label(!two_up, choice(!two_up, "1 人分")).clicked() && two_up {
                         toggle = true;
                     }
-                    if ui.selectable_label(two_up, choice(two_up, "印刷イメージ（A4・2 人）")).clicked() && !two_up {
+                    let print_label = format!("印刷イメージ（A4・{per_page} 人）");
+                    if ui.selectable_label(two_up, choice(two_up, &print_label)).clicked() && !two_up {
                         toggle = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -229,11 +231,11 @@ impl App {
                 });
                 ui.add_space(8.0);
                 let (ops, page) = if two_up {
-                    let ops = meihyo_core::page(&doc.entries[first], doc.entries.get(first + 1), true, &self.adj);
-                    (ops, egui::vec2(meihyo_core::PAGE_WIDTH, meihyo_core::PAGE_HEIGHT))
+                    let (ops, w, h) = meihyo_core::print_page(&doc.entries[first..(first + per_page).min(n)], &self.adj);
+                    (ops, egui::vec2(w, h))
                 } else {
-                    let ops = meihyo_core::page(&doc.entries[first], None, false, &self.adj);
-                    (ops, egui::vec2(meihyo_core::HALF_WIDTH, meihyo_core::PAGE_HEIGHT))
+                    let (w, h) = meihyo_core::card_size(doc.sheet.kind);
+                    (meihyo_core::page(&doc.entries[first], None, false, &self.adj), egui::vec2(w, h))
                 };
                 let id = if two_up { "full_two" } else { "full_one" };
                 glyph = crate::render::zoom_preview(ui, id, &ops, page, true, false, true).glyph;
@@ -308,13 +310,12 @@ impl App {
     fn run(&mut self, action: Pending) {
         match action {
             Pending::Open(path) => self.open(path),
-            Pending::New(group) => {
+            Pending::New(kind) => {
                 // 白紙の名票は直接入力の画面で 1 枚目を用意する
-                self.group_mode = group;
-                self.new_document(group);
+                self.kind = kind;
+                self.new_document(kind);
                 self.mode = Mode::Direct;
-                let kind = if group { "合作" } else { "個人" };
-                self.info(format!("新しい CSV（{kind}）を作りました。名票の文字を押して入力してください。"));
+                self.info(format!("新しい CSV（{}）を作りました。名票の文字を押して入力してください。", kind.label()));
             }
             Pending::Close => {
                 self.allow_close = true;
@@ -322,13 +323,12 @@ impl App {
         }
     }
 
-    /// 空の CSV（標準の列だけ）を用意する。`group` なら合作（学部・学年の代わりに団体名）。
-    pub fn new_document(&mut self, group: bool) {
-        let columns: &[&str] = if group { &meihyo_core::GROUP_COLUMNS } else { &meihyo_core::STANDARD_COLUMNS };
+    /// 空の CSV（その種類の名票で使う列だけ）を用意する。
+    pub fn new_document(&mut self, kind: CardKind) {
         let sheet = Sheet {
-            headers: columns.iter().map(|s| s.to_string()).collect(),
+            headers: kind.columns().iter().map(|s| s.to_string()).collect(),
             rows: Vec::new(),
-            group,
+            kind,
         };
         self.doc = Some(Doc::new(sheet, None));
         self.selected = 0;
@@ -357,10 +357,8 @@ impl App {
         match result {
             Ok(sheet) => {
                 let mut sheet = sheet;
-                // 左のメニューの作成モード（個人／合作）で読み込む
-                if self.group_mode {
-                    sheet.set_group(true);
-                }
+                // 左のメニューの作成モード（個人／合作／新入生）で読み込む
+                sheet.set_kind(self.kind);
                 let doc = Doc::new(sheet, Some(path));
                 let n = doc.entries.len();
                 let flagged = doc.people_with_issues();
@@ -421,8 +419,8 @@ impl App {
                     if let Some(doc) = &self.doc {
                         ui.label(RichText::new("/").color(theme::LINE));
                         ui.label(RichText::new(doc.title()).color(theme::MUTED));
-                        if doc.sheet.is_group() {
-                            theme::tag(ui, "合作", theme::SOUSAKU, false);
+                        if doc.sheet.kind != CardKind::Personal {
+                            theme::tag(ui, doc.sheet.kind.label(), theme::SOUSAKU, false);
                         }
                         if doc.dirty {
                             theme::tag(ui, "未保存", theme::WARN, false);
@@ -444,10 +442,13 @@ impl App {
                         }
                         ui.menu_button(RichText::new("新規").color(theme::ACCENT_TEXT), |ui| {
                             if ui.button("個人の名票").clicked() {
-                                self.request(Pending::New(false));
+                                self.request(Pending::New(CardKind::Personal));
                             }
                             if ui.button("合作の名票（団体名で出品）").clicked() {
-                                self.request(Pending::New(true));
+                                self.request(Pending::New(CardKind::Group));
+                            }
+                            if ui.button("新入生の名票（A4 横に 3 人）").clicked() {
+                                self.request(Pending::New(CardKind::Freshman));
                             }
                         });
                     });
@@ -464,18 +465,19 @@ impl App {
             .resizable(false)
             .frame(egui::Frame::new().fill(theme::SHELL).inner_margin(Margin { left: 10, right: 10, top: 14, bottom: 12 }))
             .show(ui, |ui| {
-                // 作成モード（個人／合作）の切り替え
+                // 作成モード（個人／合作／新入生）の切り替え
                 ui.label(RichText::new("作成モード").size(12.0).strong().color(theme::MUTED));
                 ui.add_space(2.0);
-                let group = self.doc.as_ref().map(|d| d.sheet.is_group()).unwrap_or(self.group_mode);
+                let current = self.doc.as_ref().map(|d| d.sheet.kind).unwrap_or(self.kind);
                 let mut switch = None;
-                ui.columns(2, |cols| {
+                ui.columns(3, |cols| {
                     for (col, (label, g, hint)) in cols.iter_mut().zip([
-                        ("個人", false, "学部・学年で出品する名票"),
-                        ("合作", true, "団体名で出品する名票（ふりがなに（）を付けない）"),
+                        ("個人", CardKind::Personal, "学部・学年で出品する名票"),
+                        ("合作", CardKind::Group, "団体名で出品する名票（ふりがなに（）を付けない）"),
+                        ("新入生", CardKind::Freshman, "新入生の名票（A4 横に 3 人。個人情報・作品名・コメント）"),
                     ]) {
                         // 文字を中央にそろえたボタン
-                        let on = group == g;
+                        let on = current == g;
                         let (rect, response) = col.allocate_exact_size(egui::vec2(col.available_width(), 34.0), Sense::click());
                         let radius = CornerRadius::same(theme::RADIUS);
                         let fill = if on { theme::ACCENT } else if response.hovered() { theme::HOVER } else { theme::SURFACE };
@@ -491,11 +493,12 @@ impl App {
                     }
                 });
                 if let Some(g) = switch {
-                    self.group_mode = g;
+                    self.kind = g;
                     if let Some(doc) = &mut self.doc {
-                        doc.sheet.set_group(g);
+                        doc.sheet.set_kind(g);
                         doc.edited();
                     }
+                    self.direct = Default::default();
                 }
                 ui.add_space(12.0);
 
@@ -573,11 +576,15 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("白紙から作る：").color(theme::MUTED));
                         if ui.link("個人の名票").clicked() {
-                            self.request(Pending::New(false));
+                            self.request(Pending::New(CardKind::Personal));
                         }
                         ui.label(RichText::new("／").color(theme::MUTED));
                         if ui.link("合作の名票").clicked() {
-                            self.request(Pending::New(true));
+                            self.request(Pending::New(CardKind::Group));
+                        }
+                        ui.label(RichText::new("／").color(theme::MUTED));
+                        if ui.link("新入生の名票").clicked() {
+                            self.request(Pending::New(CardKind::Freshman));
                         }
                     });
                     ui.add_space(4.0);

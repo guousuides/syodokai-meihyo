@@ -21,10 +21,12 @@ pub enum Field {
     Body,
     /// 釈文・コメントで行末にぶら下げた句読点
     Hanging,
+    /// 新入生の名票（個人情報・作品名・コメント。旧 newbie.py の値）
+    Freshman,
 }
 
 impl Field {
-    pub const ALL: [Field; 5] = [Field::DepartmentYear, Field::Name, Field::WorkInfo, Field::Body, Field::Hanging];
+    pub const ALL: [Field; 6] = [Field::DepartmentYear, Field::Name, Field::WorkInfo, Field::Body, Field::Hanging, Field::Freshman];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -33,6 +35,7 @@ impl Field {
             Field::WorkInfo => "作品情報",
             Field::Body => "釈文・コメント",
             Field::Hanging => "行末のぶら下げ",
+            Field::Freshman => "新入生の名票",
         }
     }
 }
@@ -73,7 +76,13 @@ impl Adjustments {
     }
 
     pub fn from_json(s: &str) -> Result<Self, String> {
-        serde_json::from_str(s).map_err(|e| format!("調整ファイルを読めませんでした: {e}"))
+        let mut adj: Adjustments = serde_json::from_str(s).map_err(|e| format!("調整ファイルを読めませんでした: {e}"))?;
+        // 後から増えた欄（新入生など）は既定値で補う
+        let defaults = Adjustments::default();
+        for (field, table) in defaults.tables {
+            adj.tables.entry(field).or_insert(table);
+        }
+        Ok(adj)
     }
 }
 
@@ -153,6 +162,21 @@ impl Default for Adjustments {
             ("0123456789", 1.5, 0.0),
             ("ー", 7.0, 17.0),
         ]);
+        // 新入生の名票（旧 newbie.py の PUNCTUATION_ADJUSTMENTS）
+        let freshman = table(&[
+            ("。、", 7.0, 5.0),
+            (SMALL_KANA, 1.0, 3.0),
+            ("ぉ", 1.0, 3.0),
+            ("ー", 5.0, 12.0),
+            ("(", 4.5, 10.0),
+            (")", 4.5, 3.0),
+            ("（", 4.0, 10.0),
+            ("）", 4.0, 8.0),
+            ("「", 6.0, 12.0),
+            ("」", 3.0, 7.0),
+            ("『』", 3.0, -5.0),
+            ("0123456789", 2.5, 0.0),
+        ]);
         let rotated = format!("()（）[]{{}}「」『』ー-→←↑↓＜＞〈〉～!:{LATIN}{FW_LATIN}");
         Adjustments {
             rotated,
@@ -162,6 +186,7 @@ impl Default for Adjustments {
                 (Field::WorkInfo, work_info),
                 (Field::Body, body),
                 (Field::Hanging, hanging),
+                (Field::Freshman, freshman),
             ]),
         }
     }

@@ -11,21 +11,29 @@ use crate::font;
 use crate::layout::{self, Op, BOLD_WIDTH_RATIO, PAGE_HEIGHT, PAGE_WIDTH, USE_BOLD};
 
 /// 全員分を 1 つの PDF に（1 ページに 2 人）。
+/// 個人・合作は A4 縦に 2 人、新入生は A4 横に 3 人。
 pub fn combined_pdf(entries: &[Entry], adj: &Adjustments) -> Result<Vec<u8>, String> {
+    let kind = entries.first().map(|e| e.kind).unwrap_or_default();
+    let mut size = (PAGE_WIDTH, PAGE_HEIGHT);
     let pages: Vec<Vec<Op>> = entries
-        .chunks(2)
-        .map(|pair| layout::page(&pair[0], pair.get(1), true, adj))
+        .chunks(layout::per_page(kind))
+        .map(|group| {
+            let (ops, w, h) = layout::print_page(group, adj);
+            size = (w, h);
+            ops
+        })
         .collect();
-    build("名票", &pages)
+    build("名票", &pages, size)
 }
 
 /// 1 人分の PDF。
 pub fn individual_pdf(entry: &Entry, adj: &Adjustments) -> Result<Vec<u8>, String> {
-    build(&entry.name, &[layout::page(entry, None, false, adj)])
+    let (ops, w, h) = layout::individual_page(entry, adj);
+    build(&entry.name, &[ops], (w, h))
 }
 
-fn build(title: &str, pages: &[Vec<Op>]) -> Result<Vec<u8>, String> {
-    let (w, h) = (Mm::from(Pt(PAGE_WIDTH)), Mm::from(Pt(PAGE_HEIGHT)));
+fn build(title: &str, pages: &[Vec<Op>], size: (f32, f32)) -> Result<Vec<u8>, String> {
+    let (w, h) = (Mm::from(Pt(size.0)), Mm::from(Pt(size.1)));
     let (doc, first_page, first_layer) = PdfDocument::new(title, w, h, "名票");
     // 0 番が同梱フォント、1 番以降が追加フォント（font::pick の番号と同じ）
     let fonts = font::all_fonts()

@@ -1,7 +1,7 @@
 //! レビュー画面: 1 人ずつ、入力内容・チェック結果・名票を並べて確認し、その場で直す。
 
 use eframe::egui::{self, RichText};
-use meihyo_core::{work_column, Severity};
+use meihyo_core::{CardKind, work_column, Severity};
 
 use crate::app::{App, Mode};
 use crate::{render, theme};
@@ -17,8 +17,15 @@ const BASIC: [&str; 8] = ["氏名", "ふりがな", "学部", "学年", "作品�
 /// 合作は学部・学年の代わりに団体名。
 const BASIC_GROUP: [&str; 7] = ["団体名", "氏名", "ふりがな", "作品形式", "作者名", "創作の種類", "再提出"];
 
-fn basic(group: bool) -> &'static [&'static str] {
-    if group { &BASIC_GROUP } else { &BASIC }
+/// 新入生は作品の列も含めて、フォームの列そのまま。
+const BASIC_FRESHMAN: [&str; 8] = ["学部", "学年", "姓", "名", "ふりがな(姓)", "ふりがな(名)", "作品名", "コメント"];
+
+fn basic(kind: CardKind) -> &'static [&'static str] {
+    match kind {
+        CardKind::Personal => &BASIC,
+        CardKind::Group => &BASIC_GROUP,
+        CardKind::Freshman => &BASIC_FRESHMAN,
+    }
 }
 const WORK: [&str; 3] = ["作品名", "釈文", "コメント"];
 
@@ -105,7 +112,8 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
     let row = app.selected;
     let Some(doc) = &mut app.doc else { return };
     let rinsho = doc.entries[row].is_rinsho();
-    let group = doc.sheet.is_group();
+    let kind = doc.sheet.kind;
+    let freshman = kind == CardKind::Freshman;
     let issues = doc.issues[row].clone();
 
     theme::card().show(ui, |ui| {
@@ -128,7 +136,7 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
 
             ui.label(RichText::new("基本情報").size(15.0).strong().color(theme::MUTED));
             egui::Grid::new("basic").num_columns(2).spacing([16.0, 10.0]).min_col_width(96.0).show(ui, |ui| {
-                for &col in basic(group) {
+                for &col in basic(kind) {
                     let Some(c) = doc.sheet.column(col) else { continue };
                     field_label(ui, col, flagged(col));
                     if col == "作品形式" {
@@ -143,12 +151,14 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
                             changed |= ui.add(egui::TextEdit::singleline(value).id_salt(("field", c)).desired_width(120.0)).changed();
                         });
                     } else {
-                        changed |= text_field(ui, c, &mut doc.sheet.rows[row][c], false);
+                        changed |= text_field(ui, c, &mut doc.sheet.rows[row][c], col == "コメント");
                     }
                     ui.end_row();
                 }
             });
 
+            // 新入生は作品の列も基本情報に入っている
+            if !freshman {
             ui.add_space(12.0);
             ui.label(RichText::new(if rinsho { "作品（臨書）" } else { "作品（創作）" }).size(15.0).strong().color(theme::MUTED));
             egui::Grid::new("work").num_columns(2).spacing([16.0, 10.0]).min_col_width(96.0).show(ui, |ui| {
@@ -160,13 +170,11 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
                     ui.end_row();
                 }
             });
+            }
 
             // 名票に使わない列（反対側の作品形式の列・タイムスタンプなど）
-            let shown: Vec<String> = basic(group)
-                .iter()
-                .map(|s| s.to_string())
-                .chain(WORK.iter().map(|b| work_column(b, rinsho)))
-                .collect();
+            let work: Vec<String> = if freshman { Vec::new() } else { WORK.iter().map(|b| work_column(b, rinsho)).collect() };
+            let shown: Vec<String> = basic(kind).iter().map(|s| s.to_string()).chain(work).collect();
             let others: Vec<usize> = (0..doc.sheet.headers.len()).filter(|&c| !shown.contains(&doc.sheet.headers[c])).collect();
             if !others.is_empty() {
                 ui.add_space(12.0);
@@ -184,7 +192,7 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
                     });
             }
 
-            let missing: Vec<&str> = basic(group).iter().copied().filter(|c| doc.sheet.column(c).is_none()).collect();
+            let missing: Vec<&str> = basic(kind).iter().copied().filter(|c| doc.sheet.column(c).is_none()).collect();
             if !missing.is_empty() {
                 ui.add_space(10.0);
                 ui.horizontal_wrapped(|ui| {

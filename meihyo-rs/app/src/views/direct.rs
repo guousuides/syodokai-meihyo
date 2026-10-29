@@ -6,7 +6,7 @@
 
 use eframe::egui::{self, Color32, CornerRadius, FontId, Key, Margin, Modifiers, RichText, Stroke};
 use egui::text::{CCursor, CCursorRange};
-use meihyo_core::{work_column, Entry, Field, Op, Region, HALF_WIDTH, PAGE_HEIGHT};
+use meihyo_core::{work_column, CardKind, Entry, Field, Op, Region};
 
 use crate::app::App;
 use crate::render::View;
@@ -34,8 +34,25 @@ fn item(column: impl Into<String>, label: &'static str, multiline: bool) -> Item
 }
 
 /// 欄ごとの入力項目（名票に書かれる順）。
-fn items(region: Region, rinsho: bool, group: bool) -> Vec<Item> {
+fn items(region: Region, rinsho: bool, kind: CardKind) -> Vec<Item> {
     let col = |base: &str| work_column(base, rinsho);
+    let group = kind == CardKind::Group;
+    if kind == CardKind::Freshman {
+        // 新入生: 個人情報の列に「学部学年　姓名（ふりがな）」、作品名、コメント
+        return match region {
+            Region::Name => vec![
+                item("学部", "学部", false),
+                item("学年", "学年", false),
+                item("姓", "姓", false),
+                item("名", "名", false),
+                item("ふりがな(姓)", "ふりがな（姓）", false),
+                item("ふりがな(名)", "ふりがな（名）", false),
+            ],
+            Region::WorkInfo => vec![item("作品名", "作品名", false)],
+            Region::Comment => vec![item("コメント", "コメント", true)],
+            _ => Vec::new(),
+        };
+    }
     match region {
         Region::DepartmentYear if group => vec![item("団体名", "団体名", false)],
         Region::DepartmentYear => vec![item("学部", "学部", false), item("学年", "学年", false)],
@@ -48,23 +65,36 @@ fn items(region: Region, rinsho: bool, group: bool) -> Vec<Item> {
     }
 }
 
-fn region_label(region: Region, group: bool) -> &'static str {
-    if region == Region::DepartmentYear && group { "団体名" } else { region.label() }
+fn region_label(region: Region, kind: CardKind) -> &'static str {
+    match (kind, region) {
+        (CardKind::Group, Region::DepartmentYear) => "団体名",
+        (CardKind::Freshman, Region::Name) => "個人情報",
+        (CardKind::Freshman, Region::WorkInfo) => "作品名",
+        _ => region.label(),
+    }
 }
 
 /// 名票の上で、各項目が何文字目から書かれているか（描かれた字の並びでの位置）。
 fn offsets(region: Region, entry: &Entry, values: &[String]) -> Vec<usize> {
     let len = |s: &str| s.chars().count();
+    if entry.is_freshman() && region == Region::Name {
+        // 「学部学年　姓名（ふりがな姓ふりがな名）」
+        let (dept, year, sei, mei, fsei) = (len(&values[0]), len(&values[1]), len(&values[2]), len(&values[3]), len(&values[4]));
+        let name_start = dept + year + 1;
+        let paren = usize::from(!entry.furigana.is_empty());
+        let furi = name_start + sei + mei + paren;
+        return vec![0, dept, name_start, name_start + sei, furi, furi + fsei];
+    }
     match region {
         // 「学部 学年」と空白 1 つで並ぶ
         Region::DepartmentYear if values.len() == 2 => vec![0, len(&values[0]) + 1],
         // 氏名のあとに「（ふりがな）」、合作は（）なし
         Region::Name => {
-            let paren = !entry.group && !entry.furigana.is_empty();
+            let paren = !entry.is_group() && !entry.furigana.is_empty();
             vec![0, len(&entry.name) + usize::from(paren)]
         }
         // 作品情報は「臨　作者名　「作品名」」のように並ぶ
-        Region::WorkInfo => {
+        Region::WorkInfo if !entry.is_freshman() => {
             let info: Vec<char> = entry.work_info.chars().collect();
             let find = |s: &str| {
                 let s: Vec<char> = s.chars().collect();
@@ -104,10 +134,12 @@ fn region_glyphs(ops: &[Op], region: Region, rect: [f32; 4]) -> Vec<(f32, f32, f
         .filter_map(|op| match op {
             Op::Glyph { cell, size, field, .. } => {
                 let kind_ok = match region {
+                    _ if *field == Field::Freshman => true,
                     Region::DepartmentYear => *field == Field::DepartmentYear,
                     Region::Name => *field == Field::Name,
                     Region::WorkInfo => *field == Field::WorkInfo,
                     Region::Shakubun | Region::Comment => matches!(field, Field::Body | Field::Hanging),
+                    _ if *field == Field::Hanging => true,
                     Region::Bottom => false,
                 };
                 let inside = cell.0 >= x0 - 2.0 && cell.0 <= x1 + 2.0 && cell.1 >= y0 - 20.0 && cell.1 <= y1 + 20.0;
@@ -119,7 +151,7 @@ fn region_glyphs(ops: &[Op], region: Region, rect: [f32; 4]) -> Vec<(f32, f32, f
 }
 
 /// カーソルを置く場所（字のマスの上端の線、pt）: (左, 上, 幅)
-fn caret_at(glyphs: &[(f32, f32, f32)], g: usize, region: Region) -> (f32, f32, f32) {
+fn caret_at(glyphs: &[(f32, f32, f32)], g: usize, kind: CardKind, region: Region) -> (f32, f32, f32) {
     let (asc, _) = meihyo_core::em_box_ratio();
     if let Some(&(x, y, size)) = glyphs.get(g) {
         (x, y + asc * size, size)
@@ -127,7 +159,7 @@ fn caret_at(glyphs: &[(f32, f32, f32)], g: usize, region: Region) -> (f32, f32, 
         // 最後の字の次のマス
         (x, y - size + asc * size, size)
     } else {
-        let (x, y, size) = meihyo_core::region_start(region);
+        let (x, y, size) = meihyo_core::region_start(kind, region);
         (x, y + asc * size, size)
     }
 }
@@ -144,15 +176,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(8.0);
 
     let Some(entry) = app.selected_entry().cloned() else { return };
-    let group = entry.group;
+    let kind = entry.kind;
     let ops = meihyo_core::page(&entry, None, false, &app.adj);
-    // 字が読める大きさで、名票の上の方から始める
-    render::initial_zoom(ui, "direct", 2.2, egui::vec2(0.0, 600.0));
-    let out = render::zoom_preview(ui, "direct", &ops, egui::vec2(HALF_WIDTH, PAGE_HEIGHT), false, false, false);
+    let (w, h) = meihyo_core::card_size(kind);
+    // 字が読める大きさで、名票の上の方から始める（名票の種類ごとに拡大率を覚える）
+    let zoom_id = format!("direct_{kind:?}");
+    let pan = if kind == CardKind::Freshman { 250.0 } else { 600.0 };
+    render::initial_zoom(ui, &zoom_id, 2.2, egui::vec2(0.0, pan));
+    let out = render::zoom_preview(ui, &zoom_id, &ops, egui::vec2(w, h), false, false, false);
     let Some(view) = out.view else { return };
     let painter = ui.painter_at(out.clip);
 
-    let regions: Vec<(Region, [f32; 4], egui::Rect)> = meihyo_core::regions()
+    let regions: Vec<(Region, [f32; 4], egui::Rect)> = meihyo_core::regions(kind)
         .into_iter()
         .map(|(r, b)| (r, b, egui::Rect::from_two_pos(view.to_screen(b[0], b[3]), view.to_screen(b[2], b[1]))))
         .collect();
@@ -168,7 +203,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             painter.rect_stroke(rect.shrink(1.0), 0.0, Stroke::new(1.5, theme::ACCENT.gamma_multiply(0.6)), egui::StrokeKind::Inside);
         }
         if !active && is_empty(&entry, *region) && *region != Region::Bottom {
-            placeholder(&painter, *rect, region_label(*region, group), view.scale);
+            placeholder(&painter, *rect, region_label(*region, kind), view.scale);
         }
     }
 
@@ -178,6 +213,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         match hit {
             // 下段は作者名・作品名から自動で入るので、作品名の入力へ
             Some((Region::Bottom, _, _)) => start(app, Region::WorkInfo, 1, None),
+            Some((region, _, _)) if region_is_empty_click(&entry, *region) => start(app, *region, 0, Some(0)),
             Some((region, bounds, _)) => {
                 let (k, c) = pick_position(app, &entry, &ops, *region, *bounds, &view, p);
                 start(app, *region, k, Some(c));
@@ -188,14 +224,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     if let Some((region, k)) = app.direct.active {
         let bounds = regions.iter().find(|(r, _, _)| *r == region).map(|(_, b, _)| *b).unwrap_or_default();
-        edit_in_place(app, ui, &entry, &ops, region, k, bounds, &view);
+        edit_in_place(app, ui, &entry, &ops, region, k, bounds, &view, &zoom_id);
     }
 }
 
 /// 押した位置 → (項目番号, 文字位置)
 fn pick_position(app: &App, entry: &Entry, ops: &[Op], region: Region, bounds: [f32; 4], view: &View, p: egui::Pos2) -> (usize, usize) {
     let Some(doc) = &app.doc else { return (0, 0) };
-    let list = items(region, entry.is_rinsho(), entry.group);
+    let list = items(region, entry.is_rinsho(), entry.kind);
     let values: Vec<String> = list.iter().map(|it| cell(doc, app.selected, &it.column)).collect();
     let glyphs = region_glyphs(ops, region, bounds);
     if glyphs.is_empty() || list.is_empty() {
@@ -231,9 +267,10 @@ fn cell(doc: &crate::app::Doc, row: usize, column: &str) -> String {
 
 /// 見えない入力欄で文字を受け取り、カーソルを名票の上に描く。
 #[allow(clippy::too_many_arguments)]
-fn edit_in_place(app: &mut App, ui: &mut egui::Ui, entry: &Entry, ops: &[Op], region: Region, k: usize, bounds: [f32; 4], view: &View) {
+fn edit_in_place(app: &mut App, ui: &mut egui::Ui, entry: &Entry, ops: &[Op], region: Region, k: usize, bounds: [f32; 4], view: &View, zoom_id: &str) {
     let row = app.selected;
-    let list = items(region, entry.is_rinsho(), entry.group);
+    let kind = entry.kind;
+    let list = items(region, entry.is_rinsho(), kind);
     if list.is_empty() {
         app.direct.active = None;
         return;
@@ -251,11 +288,11 @@ fn edit_in_place(app: &mut App, ui: &mut egui::Ui, entry: &Entry, ops: &[Op], re
         return;
     }
     if tab || next_region {
-        move_next(app, region, k, list.len(), next_region);
+        move_next(app, kind, region, k, list.len(), next_region);
         return;
     }
     if back_tab {
-        move_prev(app, region, k);
+        move_prev(app, kind, region, k);
         return;
     }
 
@@ -275,12 +312,12 @@ fn edit_in_place(app: &mut App, ui: &mut egui::Ui, entry: &Entry, ops: &[Op], re
     let offs = offsets(region, entry, &values);
     let glyphs = region_glyphs(ops, region, bounds);
     let g = offs[k] + glyphs_before(&values[k], char_pos);
-    let (cx, cy, size) = caret_at(&glyphs, g, region);
+    let (cx, cy, size) = caret_at(&glyphs, g, kind, region);
     let a = view.to_screen(cx - 1.0, cy);
     let b = view.to_screen(cx + size + 1.0, cy);
 
     // カーソルが見えなくなったら、見える位置まで動かす
-    render::keep_in_view(ui, "direct", a, ui.clip_rect());
+    render::keep_in_view(ui, zoom_id, a, ui.clip_rect());
 
     // カーソル（点滅する横線。縦書きなので字の上に引く）
     let time = ui.input(|i| i.time);
@@ -328,7 +365,7 @@ fn edit_in_place(app: &mut App, ui: &mut egui::Ui, entry: &Entry, ops: &[Op], re
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(it.label).strong().color(theme::ACCENT_TEXT));
-                        if region == Region::WorkInfo {
+                        if region == Region::WorkInfo && kind != CardKind::Freshman {
                             for (label, v) in [("臨書", true), ("創作", false)] {
                                 if ui.selectable_label(rinsho == v, label).clicked() && rinsho != v {
                                     toggle = Some(if v { "臨" } else { "創作" });
@@ -347,31 +384,31 @@ fn edit_in_place(app: &mut App, ui: &mut egui::Ui, entry: &Entry, ops: &[Op], re
         app.direct.focus = true;
     }
     if enter {
-        move_next(app, region, k, list.len(), false);
+        move_next(app, kind, region, k, list.len(), false);
     }
 }
 
 /// 次の項目（`whole_region` なら次の欄）へ。
-fn move_next(app: &mut App, region: Region, k: usize, count: usize, whole_region: bool) {
+fn move_next(app: &mut App, kind: CardKind, region: Region, k: usize, count: usize, whole_region: bool) {
     if !whole_region && k + 1 < count {
         start(app, region, k + 1, None);
         return;
     }
-    let i = Region::ORDER.iter().position(|r| *r == region).unwrap_or(0);
-    start(app, Region::ORDER[(i + 1) % Region::ORDER.len()], 0, None);
+    let order = Region::order(kind);
+    let i = order.iter().position(|r| *r == region).unwrap_or(0);
+    start(app, order[(i + 1) % order.len()], 0, None);
 }
 
-fn move_prev(app: &mut App, region: Region, k: usize) {
+fn move_prev(app: &mut App, kind: CardKind, region: Region, k: usize) {
     if k > 0 {
         start(app, region, k - 1, None);
         return;
     }
-    let i = Region::ORDER.iter().position(|r| *r == region).unwrap_or(0);
-    let prev = Region::ORDER[(i + Region::ORDER.len() - 1) % Region::ORDER.len()];
-    let last = match prev {
-        Region::DepartmentYear | Region::Name | Region::WorkInfo => 1,
-        _ => 0,
-    };
+    let order = Region::order(kind);
+    let i = order.iter().position(|r| *r == region).unwrap_or(0);
+    let prev = order[(i + order.len() - 1) % order.len()];
+    // 前の欄の最後の項目へ
+    let last = items(prev, true, kind).len().saturating_sub(1);
     start(app, prev, last, None);
 }
 
@@ -419,7 +456,7 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui, n: usize) {
 /// 白紙の名票を 1 枚足して、最初の欄から入力を始める。
 fn add_blank(app: &mut App) {
     if app.doc.is_none() {
-        app.new_document(app.group_mode);
+        app.new_document(app.kind);
     }
     let Some(doc) = &mut app.doc else { return };
     let mut row = doc.sheet.empty_row();
@@ -430,10 +467,24 @@ fn add_blank(app: &mut App) {
     doc.sheet.rows.push(row);
     doc.edited();
     app.selected = doc.sheet.rows.len() - 1;
-    start(app, Region::DepartmentYear, 0, Some(0));
+    let first = Region::order(doc.sheet.kind)[0];
+    start(app, first, 0, Some(0));
+}
+
+/// 欄が空なら、押した場所に関係なく最初の項目の先頭から入力する。
+fn region_is_empty_click(e: &Entry, region: Region) -> bool {
+    is_empty(e, region)
 }
 
 fn is_empty(e: &Entry, region: Region) -> bool {
+    if e.is_freshman() {
+        return match region {
+            Region::Name => e.department_year.trim().is_empty() && e.name.trim().is_empty() && e.furigana.trim().is_empty(),
+            Region::WorkInfo => e.work_name.trim().is_empty(),
+            Region::Comment => e.comment.trim().is_empty(),
+            _ => true,
+        };
+    }
     match region {
         Region::DepartmentYear => e.department_year.trim().is_empty(),
         Region::Name => e.name.trim().is_empty(),

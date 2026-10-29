@@ -1,7 +1,7 @@
 //! `meihyo_core::Op`（PDF と同じ描画命令）を画面に描く。
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Shape, Stroke};
-use meihyo_core::{Adjustments, Entry, Field, Op, BOLD_WIDTH_RATIO, HALF_WIDTH, PAGE_HEIGHT, USE_BOLD};
+use meihyo_core::{Adjustments, Entry, Field, Op, BOLD_WIDTH_RATIO, USE_BOLD};
 
 use crate::theme;
 
@@ -277,5 +277,6 @@ pub fn zoom_preview(ui: &mut egui::Ui, id_salt: &str, ops: &[Op], page: egui::Ve
 /// 名票 1 枚（A4 の左半分）の拡大できるプレビュー。
 pub fn card_preview(ui: &mut egui::Ui, id_salt: &str, entry: &Entry, adj: &Adjustments) -> PreviewOut {
     let ops = meihyo_core::page(entry, None, false, adj);
-    zoom_preview(ui, id_salt, &ops, egui::vec2(HALF_WIDTH, PAGE_HEIGHT), false, true, true)
+    let (w, h) = meihyo_core::card_size(entry.kind);
+    zoom_preview(ui, id_salt, &ops, egui::vec2(w, h), false, true, true)
 }

@@ -44,7 +44,9 @@ pub fn paint_entry_tags(painter: &egui::Painter, mut right: Pos2, entry: &Entry,
         let label = if entry.resubmission == "再提出" { "再提出".to_string() } else { format!("再提出 {}", entry.resubmission) };
         right.x -= paint_tag(painter, right, &label, theme::ACCENT, false) + 6.0;
     }
-    if entry.is_rinsho() {
+    if entry.is_freshman() {
+        paint_tag(painter, right, "新入生", theme::SOUSAKU, false);
+    } else if entry.is_rinsho() {
         paint_tag(painter, right, "臨書", theme::RINSHO, false);
     } else {
         paint_tag(painter, right, "創作", theme::SOUSAKU, false);
