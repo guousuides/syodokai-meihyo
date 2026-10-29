@@ -1,9 +1,122 @@
-//! CSV の読み込みと、名票に描画する形への整形。
-//! 旧 Python 版の `preprocess_data` を移植したもの。
+//! CSV の読み書きと、名票に描画する形への整形。
+//! 整形は旧 Python 版の `preprocess_data` を移植したもの。
+//!
+//! 編集できるように、CSV はそのままの表（`Sheet`）として持ち、
+//! 名票 1 枚分のデータ（`Entry`）は必要なときに行から作る。
 
 use std::collections::HashMap;
 
 use unicode_normalization::UnicodeNormalization;
+
+use crate::font;
+use crate::layout;
+
+/// Google フォームの CSV で使う列。新規作成時やレビュー画面の並び順に使う。
+pub const STANDARD_COLUMNS: [&str; 15] = [
+    "タイムスタンプ",
+    "氏名",
+    "ふりがな",
+    "学部",
+    "学年",
+    "作品形式",
+    "作品名（臨書）",
+    "釈文（臨書）",
+    "コメント（臨書）",
+    "作品名（創作）",
+    "釈文（創作）",
+    "コメント（創作）",
+    "創作の種類",
+    "作者名",
+    "再提出",
+];
+
+/// CSV の表そのもの。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Sheet {
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
+impl Sheet {
+    /// CSV のバイト列を読み込む。UTF-8（BOM 有無どちらも可）→ Shift_JIS の順に試す。
+    pub fn parse(bytes: &[u8]) -> Result<Sheet, String> {
+        let text = decode(bytes);
+        let mut reader = csv::ReaderBuilder::new()
+            .flexible(true)
+            .from_reader(text.as_bytes());
+
+        let headers: Vec<String> = reader
+            .headers()
+            .map_err(|e| format!("CSV のヘッダーを読めませんでした: {e}"))?
+            .iter()
+            .map(|h| h.trim().to_string())
+            .collect();
+
+        for required in ["氏名", "作品形式"] {
+            if !headers.iter().any(|h| h == required) {
+                return Err(format!(
+                    "CSV に「{required}」列がありません。Google フォームから書き出した CSV か確認してください。"
+                ));
+            }
+        }
+
+        let mut rows = Vec::new();
+        for (i, record) in reader.records().enumerate() {
+            let record = record.map_err(|e| format!("{} 行目を読めませんでした: {e}", i + 2))?;
+            let mut row: Vec<String> = record.iter().map(str::to_string).collect();
+            row.resize(headers.len(), String::new());
+            if row.iter().all(|c| c.trim().is_empty()) {
+                continue; // 空行
+            }
+            rows.push(row);
+        }
+        Ok(Sheet { headers, rows })
+    }
+
+    /// UTF-8（BOM 付き・Excel でも文字化けしない）の CSV にする。
+    pub fn to_csv(&self) -> Vec<u8> {
+        let mut w = csv::Writer::from_writer(b"\xEF\xBB\xBF".to_vec());
+        w.write_record(&self.headers).expect("メモリへの書き込みは失敗しない");
+        for row in &self.rows {
+            w.write_record(row).expect("メモリへの書き込みは失敗しない");
+        }
+        w.into_inner().expect("メモリへの書き込みは失敗しない")
+    }
+
+    pub fn column(&self, name: &str) -> Option<usize> {
+        self.headers.iter().position(|h| h == name)
+    }
+
+    /// 列がなければ末尾に足して、その番号を返す。
+    pub fn ensure_column(&mut self, name: &str) -> usize {
+        if let Some(i) = self.column(name) {
+            return i;
+        }
+        self.headers.push(name.to_string());
+        for row in &mut self.rows {
+            row.push(String::new());
+        }
+        self.headers.len() - 1
+    }
+
+    pub fn empty_row(&self) -> Vec<String> {
+        vec![String::new(); self.headers.len()]
+    }
+
+    pub fn entry(&self, row: usize) -> Entry {
+        let map: HashMap<&str, &str> = self
+            .headers
+            .iter()
+            .map(String::as_str)
+            .zip(self.rows[row].iter().map(String::as_str))
+            .collect();
+        build_entry(&map)
+    }
+
+    pub fn entries(&self) -> Vec<Entry> {
+        (0..self.rows.len()).map(|i| self.entry(i)).collect()
+    }
+}
 
 /// 名票 1 枚分のデータ（整形済み）。
 #[derive(Debug, Clone, Default)]
@@ -22,6 +135,8 @@ pub struct Entry {
     pub rinsho_kaisetsu: String,
     /// 「再提出」「２回以上」などをそのまま保持。
     pub resubmission: String,
+    /// 作者名（チェック用）。
+    pub writer: String,
 }
 
 impl Entry {
@@ -34,49 +149,10 @@ impl Entry {
         let raw = format!("{} {}", self.name, self.work_info);
         let safe: String = raw
             .chars()
-            .filter(|c| !matches!(c, '\\' | '/' | '*' | '?' | ':' | '"' | '<' | '>' | '|'))
+            .filter(|c| !matches!(c, '\\' | '/' | '*' | '?' | ':' | '"' | '<' | '>' | '|' | '\n' | '\r'))
             .collect();
         format!("{}.pdf", safe.trim())
     }
-}
-
-/// CSV のバイト列を読み込む。UTF-8（BOM 有無どちらも可）→ Shift_JIS の順に試す。
-pub fn parse_csv(bytes: &[u8]) -> Result<Vec<Entry>, String> {
-    let text = decode(bytes);
-    let mut reader = csv::ReaderBuilder::new()
-        .flexible(true)
-        .from_reader(text.as_bytes());
-
-    let headers: Vec<String> = reader
-        .headers()
-        .map_err(|e| format!("CSV のヘッダーを読めませんでした: {e}"))?
-        .iter()
-        .map(|h| h.trim().to_string())
-        .collect();
-
-    for required in ["氏名", "作品形式"] {
-        if !headers.iter().any(|h| h == required) {
-            return Err(format!(
-                "CSV に「{required}」列がありません。Google フォームから書き出した CSV か確認してください。"
-            ));
-        }
-    }
-
-    let mut entries = Vec::new();
-    for (i, record) in reader.records().enumerate() {
-        let record = record.map_err(|e| format!("{} 行目を読めませんでした: {e}", i + 2))?;
-        let row: HashMap<&str, &str> = headers
-            .iter()
-            .map(String::as_str)
-            .zip(record.iter())
-            .collect();
-        let entry = build_entry(&row);
-        if entry.name.is_empty() && entry.work_info_exp.is_empty() && entry.shakubun.is_empty() {
-            continue; // 空行
-        }
-        entries.push(entry);
-    }
-    Ok(entries)
 }
 
 fn decode(bytes: &[u8]) -> String {
@@ -87,12 +163,17 @@ fn decode(bytes: &[u8]) -> String {
     }
 }
 
+/// 作品形式に応じて読む列名（例: 作品名（臨書） / 作品名（創作））。
+pub fn work_column(base: &str, rinsho: bool) -> String {
+    format!("{base}（{}）", if rinsho { "臨書" } else { "創作" })
+}
+
 fn build_entry(row: &HashMap<&str, &str>) -> Entry {
     let get = |key: &str| row.get(key).map(|v| v.to_string()).unwrap_or_default();
 
     let work_type = get("作品形式");
     let rinsho = work_type == "臨";
-    let pick = |base: &str| get(&format!("{base}（{}）", if rinsho { "臨書" } else { "創作" }));
+    let pick = |base: &str| get(&work_column(base, rinsho));
     let work_name = pick("作品名");
     let writer = get("作者名");
     let creation_type = get("創作の種類");
@@ -133,6 +214,7 @@ fn build_entry(row: &HashMap<&str, &str>) -> Entry {
         comment: pick("コメント"),
         rinsho_kaisetsu: to_full_width(&get("臨書解説")),
         resubmission: get("再提出"),
+        writer,
     }
 }
 
@@ -163,9 +245,106 @@ pub fn to_full_width(text: &str) -> String {
     out
 }
 
+// ==========================================
+// レビュー（入力内容のチェック）
+// ==========================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Severity {
+    /// 名票が正しく作れない・はみ出す
+    Error,
+    /// 念のため確認したほうがよい
+    Warning,
+}
+
+#[derive(Debug, Clone)]
+pub struct Issue {
+    pub severity: Severity,
+    /// 関係する列（CSV 上の列名）
+    pub column: String,
+    pub message: String,
+}
+
+/// 1 人分の入力をチェックする。
+pub fn review(entry: &Entry) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    let mut push = |severity, column: &str, message: String| {
+        issues.push(Issue { severity, column: column.to_string(), message });
+    };
+    let rinsho = entry.is_rinsho();
+    let col = |base: &str| work_column(base, rinsho);
+
+    if entry.name.trim().is_empty() {
+        push(Severity::Error, "氏名", "氏名が空です。".into());
+    }
+    if entry.work_type.trim().is_empty() {
+        push(Severity::Error, "作品形式", "作品形式が空です（「臨」または「創作」）。".into());
+    }
+    if rinsho && entry.writer.trim().is_empty() {
+        push(Severity::Warning, "作者名", "臨書なのに作者名が空です。作者がいない場合は「無し」と入れてください。".into());
+    }
+    let work_name_empty = entry.work_info.ends_with("「」");
+    if work_name_empty {
+        push(Severity::Error, &col("作品名"), "作品名が空です。".into());
+    }
+
+    let furi = entry.furigana.trim_start_matches('（').trim_end_matches('）');
+    if furi.is_empty() {
+        push(Severity::Warning, "ふりがな", "ふりがなが空です。".into());
+    } else if let Some(c) = furi.chars().find(|c| !is_hiragana_like(*c)) {
+        push(Severity::Warning, "ふりがな", format!("ふりがなにひらがな以外の文字「{c}」があります。"));
+    }
+
+    // はみ出しチェック
+    let len = |s: &str| s.chars().count() as f32;
+    if len(&entry.department_year) * layout::BIG_SIZE > layout::DEPARTMENT_YEAR_SPACE {
+        push(Severity::Error, "学部", "学部学年が長すぎて枠からはみ出します。".into());
+    }
+    let name_height = len(&entry.name) * layout::BIG_SIZE + len(&entry.furigana) * layout::FURIGANA_SIZE;
+    if name_height > layout::NAME_SPACE {
+        push(Severity::Error, "氏名", "氏名とふりがなが長すぎて枠からはみ出します。".into());
+    }
+    if len(&entry.work_info) * layout::BIG_SIZE > layout::WORK_INFO_SPACE {
+        push(Severity::Error, &col("作品名"), "作品情報（作者名・作品名）が長すぎて枠からはみ出します。".into());
+    }
+    let lines = layout::wrap_count(&entry.shakubun, layout::BODY_MAX_CHARS) + 1;
+    if lines > layout::SHAKUBUN_MAX_LINES {
+        push(Severity::Error, &col("釈文"), format!("釈文が {lines} 行になり、枠（{} 行）からはみ出します。", layout::SHAKUBUN_MAX_LINES));
+    }
+    let lines = layout::wrap_count(&entry.comment, layout::BODY_MAX_CHARS) + 1;
+    if lines > layout::COMMENT_MAX_LINES {
+        push(Severity::Error, &col("コメント"), format!("コメントが {lines} 行になり、枠（{} 行）からはみ出します。", layout::COMMENT_MAX_LINES));
+    }
+
+    // フォントにない文字（PDF で表示されない）
+    let fields = [
+        ("氏名", &entry.name),
+        ("ふりがな", &entry.furigana),
+        (&*col("作品名"), &entry.work_info),
+        (&*col("釈文"), &entry.shakubun),
+        (&*col("コメント"), &entry.comment),
+    ];
+    for (column, text) in fields {
+        let missing: String = text.chars().filter(|c| !c.is_whitespace() && !font::has_glyph(*c)).collect();
+        if !missing.is_empty() {
+            push(Severity::Error, column, format!("フォントにない文字があり、PDF で表示されません：{missing}（「フォント」画面で対応フォントを追加できます）"));
+        }
+    }
+
+    issues.sort_by_key(|i| i.severity);
+    issues
+}
+
+fn is_hiragana_like(c: char) -> bool {
+    matches!(c, 'ぁ'..='ゖ' | 'ー' | '・' | '　' | ' ' | 'ゝ' | 'ゞ')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CSV: &str = "氏名,ふりがな,学部,学年,作品形式,作品名（臨書）,釈文（臨書）,コメント（臨書）,作者名\n\
+                       佐久間信之,さくまのぶゆき,法学部,3年,臨,蘭亭序,\"永和九年\n二行目\",楽しかった,王羲之\n";
 
     #[test]
     fn full_width() {
@@ -174,13 +353,30 @@ mod tests {
 
     #[test]
     fn rinsho_row() {
-        let csv = "氏名,ふりがな,学部,学年,作品形式,作品名（臨書）,釈文（臨書）,コメント（臨書）,作者名\n\
-                   佐久間信之,さくまのぶゆき,法学部,3年,臨,蘭亭序,永和九年,楽しかった,王羲之\n";
-        let e = &parse_csv(csv.as_bytes()).unwrap()[0];
+        let e = Sheet::parse(CSV.as_bytes()).unwrap().entry(0);
         assert_eq!(e.furigana, "（さくまのぶゆき）");
         assert_eq!(e.department_year, "法学部 3年");
         assert_eq!(e.work_info, "臨　王羲之　「蘭亭序」");
         assert_eq!(e.work_info_exp, "王羲之「蘭亭序」");
         assert_eq!(e.file_name(), "佐久間信之 臨　王羲之　「蘭亭序」.pdf");
+        assert!(review(&e).is_empty(), "{:?}", review(&e));
+    }
+
+    #[test]
+    fn csv_roundtrip() {
+        let sheet = Sheet::parse(CSV.as_bytes()).unwrap();
+        assert_eq!(Sheet::parse(&sheet.to_csv()).unwrap(), sheet);
+    }
+
+    #[test]
+    fn review_finds_problems() {
+        let mut sheet = Sheet::parse(CSV.as_bytes()).unwrap();
+        let furi = sheet.column("ふりがな").unwrap();
+        sheet.rows[0][furi] = "サクマ".into();
+        let comment = sheet.column("コメント（臨書）").unwrap();
+        sheet.rows[0][comment] = "あ".repeat(400);
+        let issues = review(&sheet.entry(0));
+        assert!(issues.iter().any(|i| i.column == "ふりがな"));
+        assert!(issues.iter().any(|i| i.column == "コメント（臨書）" && i.severity == Severity::Error));
     }
 }

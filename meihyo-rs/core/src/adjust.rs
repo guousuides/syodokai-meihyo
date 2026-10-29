@@ -1,0 +1,179 @@
+//! 文字ごとの位置調整。
+//!
+//! 縦書きは 1 文字ずつ置いているため、句読点・括弧・英字などは位置をずらしたり
+//! 90° 回したりする必要がある。その量を欄ごとの表として持つ。
+//! 既定値は旧 Python 版の値。アプリの「文字調整」画面で変更し、JSON で保存する。
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// 調整表を持つ欄。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
+pub enum Field {
+    /// 学部学年
+    DepartmentYear,
+    /// 氏名・ふりがな
+    Name,
+    /// 作品情報（臨　王羲之　「蘭亭序」）
+    WorkInfo,
+    /// 釈文・コメント
+    Body,
+    /// 釈文・コメントで行末にぶら下げた句読点
+    Hanging,
+}
+
+impl Field {
+    pub const ALL: [Field; 5] = [Field::DepartmentYear, Field::Name, Field::WorkInfo, Field::Body, Field::Hanging];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Field::DepartmentYear => "学部学年",
+            Field::Name => "氏名・ふりがな",
+            Field::WorkInfo => "作品情報",
+            Field::Body => "釈文・コメント",
+            Field::Hanging => "行末のぶら下げ",
+        }
+    }
+}
+
+/// 1 文字分の調整（単位 pt。x は右、y は上が正）。
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct Adj {
+    pub x: f32,
+    pub y: f32,
+    /// 回転角度（反時計回り・度）。None なら「回転する文字」の設定に従う。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Adjustments {
+    /// 縦書き時に 90° 回して描く文字（全欄共通）。
+    pub rotated: String,
+    pub tables: BTreeMap<Field, BTreeMap<char, Adj>>,
+}
+
+impl Adjustments {
+    pub fn get(&self, field: Field, ch: char) -> Adj {
+        self.tables.get(&field).and_then(|t| t.get(&ch)).copied().unwrap_or_default()
+    }
+
+    /// 実際に使う回転角度。
+    pub fn angle(&self, adj: &Adj, ch: char) -> Option<f32> {
+        adj.angle.or_else(|| self.rotated.contains(ch).then_some(270.0))
+    }
+
+    pub fn table_mut(&mut self, field: Field) -> &mut BTreeMap<char, Adj> {
+        self.tables.entry(field).or_default()
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("調整値は常に JSON にできる")
+    }
+
+    pub fn from_json(s: &str) -> Result<Self, String> {
+        serde_json::from_str(s).map_err(|e| format!("調整ファイルを読めませんでした: {e}"))
+    }
+}
+
+const SMALL_KANA: &str = "っゃゅょぁぃぅぇ";
+const LATIN: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const FW_LATIN: &str = "ａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ";
+
+fn table(pairs: &[(&str, f32, f32)]) -> BTreeMap<char, Adj> {
+    let mut t = BTreeMap::new();
+    for &(chars, x, y) in pairs {
+        for c in chars.chars() {
+            t.insert(c, Adj { x, y, angle: None });
+        }
+    }
+    t
+}
+
+impl Default for Adjustments {
+    fn default() -> Self {
+        let hanging = table(&[
+            ("。、", 8.0, -2.0),
+            ("」", 3.0, -5.0),
+            ("』)", 2.0, -5.0),
+            ("）]}", 4.0, 0.0),
+        ]);
+        let body = table(&[
+            ("。、，", 7.0, 5.0),
+            (SMALL_KANA, 1.0, 0.0),
+            ("ぉ", 1.0, 0.0),
+            ("ー～", 4.0, 8.0),
+            ("(", 4.5, 10.0),
+            (")", 4.5, 3.0),
+            ("（", 4.0, 12.5),
+            ("）", 4.0, 7.5),
+            ("[]{}『』", 3.0, -5.0),
+            ("「", 5.0, 12.0),
+            ("」", 3.0, 4.0),
+            ("→←↑↓", 11.5, 8.0),
+            (LATIN, 4.0, 7.0),
+            ("0123456789!", 2.5, 0.0),
+            (FW_LATIN, 3.5, 9.0),
+            (":-", 5.0, 2.0),
+        ]);
+        let mut work_info = table(&[
+            ("。、", 5.0, 3.0),
+            (SMALL_KANA, 1.0, 0.0),
+            ("ぉ", 0.5, 0.0),
+            ("ー", 7.0, 15.0),
+            ("(", 9.5, 8.0),
+            (")", 9.5, 2.0),
+            ("（", 9.5, 10.0),
+            ("）", 9.5, 6.0),
+            ("[]{}", 2.0, -3.0),
+            ("『", 8.0, 15.0),
+            ("』", 5.0, 14.0),
+            ("-", 10.0, 4.0),
+            ("→←↑↓", 9.5, 6.0),
+            (LATIN, 5.0, 11.0),
+            ("〈〉～", 7.5, 15.0),
+            ("!", 6.0, 15.0),
+            ("，", 12.0, 5.0),
+        ]);
+        work_info.insert('「', Adj { x: 10.0, y: 14.0, angle: Some(270.0) });
+        work_info.insert('」', Adj { x: 6.0, y: 15.0, angle: Some(270.0) });
+        let name = table(&[
+            ("。、", 4.0, 2.0),
+            (SMALL_KANA, 1.0, 1.0),
+            ("ぉ", 1.0, 1.0),
+            ("ー", 8.0, 5.0),
+            ("(", 8.5, 7.0),
+            (")", 8.5, 1.0),
+            ("（", 5.5, 10.0),
+            ("）", 5.0, 11.0),
+        ]);
+        let department_year = table(&[
+            ("。、", 6.0, 4.0),
+            ("0123456789", 1.5, 0.0),
+            ("ー", 7.0, 17.0),
+        ]);
+        let rotated = format!("()（）[]{{}}「」『』ー-→←↑↓＜＞〈〉～!:{LATIN}{FW_LATIN}");
+        Adjustments {
+            rotated,
+            tables: BTreeMap::from([
+                (Field::DepartmentYear, department_year),
+                (Field::Name, name),
+                (Field::WorkInfo, work_info),
+                (Field::Body, body),
+                (Field::Hanging, hanging),
+            ]),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_roundtrip() {
+        let a = Adjustments::default();
+        assert_eq!(Adjustments::from_json(&a.to_json()).unwrap(), a);
+    }
+}

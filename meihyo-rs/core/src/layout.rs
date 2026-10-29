@@ -1,12 +1,10 @@
 //! 名票のレイアウト。描画内容を `Op` の列として組み立てる。
-//! 座標系は PDF と同じ（単位 pt、左下原点）。PDF と SVG の両方がこの結果を描く。
+//! 座標系は PDF と同じ（単位 pt、左下原点）。PDF と画面表示の両方がこの結果を描く。
 //!
-//! 位置の微調整（ADJUSTMENTS 系）は旧 Python 版の値をそのまま引き継いでいる。
-//! 配置を直したいときはこのファイルの定数を書き換える。
+//! 文字ごとの位置調整は `adjust::Adjustments` から読む。枠や欄の配置を直したいときは
+//! このファイルの `draw_card` を書き換える。
 
-use std::collections::HashMap;
-use std::sync::OnceLock;
-
+use crate::adjust::{Adj, Adjustments, Field};
 use crate::data::Entry;
 use crate::font;
 
@@ -40,8 +38,14 @@ const DY_TOP: f32 = TOP_Y - 230.0;
 /// 行頭に来てはいけない文字（ぶら下げ対象）。
 const LEADING_PROHIBITED: &[char] = &['。', '、', '」', '』', ')', '）', ']', '}'];
 
-/// 縦書き時に 90° 回して描く文字。
-const ROTATED_BASE: &str = "()（）[]{}「」『』ー-→←↑↓＜＞〈〉～!:";
+/// 各欄の文字サイズ・折り返し。
+pub const BIG_SIZE: f32 = 18.0;
+pub const FURIGANA_SIZE: f32 = 13.0;
+pub const BODY_SIZE: f32 = 10.0;
+pub const BODY_MAX_CHARS: usize = 55;
+const BODY_LINE_SPACING: f32 = 20.0;
+const SHAKUBUN_X: [f32; 3] = [152.0, 162.0, 172.0];
+const COMMENT_X: [f32; 5] = [70.0, 80.0, 85.0, 95.0, 105.0];
 
 // ==========================================
 // 描画命令
@@ -50,113 +54,11 @@ const ROTATED_BASE: &str = "()（）[]{}「」『』ー-→←↑↓＜＞〈〉
 #[derive(Debug, Clone)]
 pub enum Op {
     /// 1 文字。`angle` は反時計回りの角度（度）。回転時は回転後の座標系で (0, -size/4) にずらして描く。
-    Glyph { ch: char, x: f32, y: f32, size: f32, angle: Option<f32> },
+    /// `cell` は調整前の位置（文字のマスの左下・ベースライン）。
+    Glyph { ch: char, x: f32, y: f32, size: f32, angle: Option<f32>, cell: (f32, f32), field: Field },
     /// 横書きの 1 行。
     Text { text: String, x: f32, y: f32, size: f32 },
     Line { x1: f32, y1: f32, x2: f32, y2: f32, width: f32, gray: f32, dash: Option<(f32, f32)> },
-}
-
-#[derive(Clone, Copy, Default)]
-struct Adj {
-    x: f32,
-    y: f32,
-    angle: Option<f32>,
-}
-
-type Table = HashMap<char, Adj>;
-
-fn table(pairs: &[(&str, f32, f32)]) -> Table {
-    let mut t = Table::new();
-    for &(chars, x, y) in pairs {
-        for c in chars.chars() {
-            t.insert(c, Adj { x, y, angle: None });
-        }
-    }
-    t
-}
-
-const SMALL_KANA: &str = "っゃゅょぁぃぅぇ";
-const LATIN: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-const FW_LATIN: &str = "ａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ";
-
-struct Tables {
-    hanging: Table,
-    punctuation: Table,
-    work_info: Table,
-    name: Table,
-    department_year: Table,
-    rotated: Vec<char>,
-}
-
-fn tables() -> &'static Tables {
-    static T: OnceLock<Tables> = OnceLock::new();
-    T.get_or_init(|| {
-        let hanging = table(&[
-            ("。、", 8.0, -2.0),
-            ("」", 3.0, -5.0),
-            ("』)", 2.0, -5.0),
-            ("）]}", 4.0, 0.0),
-        ]);
-        let punctuation = table(&[
-            ("。、，", 7.0, 5.0),
-            (SMALL_KANA, 1.0, 0.0),
-            ("ぉ", 1.0, 0.0),
-            ("ー～", 4.0, 8.0),
-            ("(", 4.5, 10.0),
-            (")", 4.5, 3.0),
-            ("（", 4.0, 12.5),
-            ("）", 4.0, 7.5),
-            ("[]{}『』", 3.0, -5.0),
-            ("「", 5.0, 12.0),
-            ("」", 3.0, 4.0),
-            ("→←↑↓", 11.5, 8.0),
-            (LATIN, 4.0, 7.0),
-            ("0123456789!", 2.5, 0.0),
-            (FW_LATIN, 3.5, 9.0),
-            (":-", 5.0, 2.0),
-        ]);
-        let work_name = table(&[
-            ("。、", 5.0, 3.0),
-            (SMALL_KANA, 1.0, 0.0),
-            ("ぉ", 0.5, 0.0),
-            ("ー", 7.0, 15.0),
-            ("(", 9.5, 8.0),
-            (")", 9.5, 2.0),
-            ("（", 9.5, 10.0),
-            ("）", 9.5, 6.0),
-            ("[]{}", 2.0, -3.0),
-            ("「", 0.0, 0.0),
-            ("」", 9.0, 4.0),
-            ("『", 8.0, 15.0),
-            ("』", 5.0, 14.0),
-            ("-", 10.0, 4.0),
-            ("→←↑↓", 9.5, 6.0),
-            (LATIN, 5.0, 11.0),
-            ("〈〉～", 7.5, 15.0),
-            ("!", 6.0, 15.0),
-            ("，", 12.0, 5.0),
-        ]);
-        let mut work_info = work_name.clone();
-        work_info.insert('「', Adj { x: 10.0, y: 14.0, angle: Some(270.0) });
-        work_info.insert('」', Adj { x: 6.0, y: 15.0, angle: Some(270.0) });
-        let name = table(&[
-            ("。、", 4.0, 2.0),
-            (SMALL_KANA, 1.0, 1.0),
-            ("ぉ", 1.0, 1.0),
-            ("ー", 8.0, 5.0),
-            ("(", 8.5, 7.0),
-            (")", 8.5, 1.0),
-            ("（", 5.5, 10.0),
-            ("）", 5.0, 11.0),
-        ]);
-        let department_year = table(&[
-            ("。、", 6.0, 4.0),
-            ("0123456789", 1.5, 0.0),
-            ("ー", 7.0, 17.0),
-        ]);
-        let rotated = ROTATED_BASE.chars().chain(LATIN.chars()).chain(FW_LATIN.chars()).collect();
-        Tables { hanging, punctuation, work_info, name, department_year, rotated }
-    })
 }
 
 // ==========================================
@@ -165,27 +67,25 @@ fn tables() -> &'static Tables {
 
 struct Painter<'a> {
     ops: Vec<Op>,
-    t: &'a Tables,
+    adj: &'a Adjustments,
 }
 
 impl Painter<'_> {
-    fn glyph(&mut self, ch: char, x: f32, y: f32, size: f32, adj: Adj) {
-        let angle = adj
-            .angle
-            .or_else(|| self.t.rotated.contains(&ch).then_some(270.0));
-        self.ops.push(Op::Glyph { ch, x: x + adj.x, y: y + adj.y, size, angle });
+    fn glyph(&mut self, ch: char, x: f32, y: f32, size: f32, field: Field, a: Adj) {
+        let angle = self.adj.angle(&a, ch);
+        self.ops.push(Op::Glyph { ch, x: x + a.x, y: y + a.y, size, angle, cell: (x, y), field });
     }
 
     /// 1 行の縦書き（折り返しなし）。
-    fn vertical(&mut self, text: &str, x: f32, y: f32, size: f32, spacing: f32, adj: &Table) {
+    fn vertical(&mut self, text: &str, x: f32, y: f32, size: f32, field: Field) {
         for (i, ch) in text.chars().enumerate() {
-            let a = adj.get(&ch).copied().unwrap_or_default();
-            self.glyph(ch, x, y - i as f32 * size * spacing, size, a);
+            let a = self.adj.get(field, ch);
+            self.glyph(ch, x, y - i as f32 * size, size, field, a);
         }
     }
 
     /// 折り返し・ぶら下げ付きの縦書き。行は右から左へ進む。
-    fn vertical_wrap(&mut self, text: &str, x: f32, y: f32, size: f32, spacing: f32, max_chars: usize, line_spacing: f32, adj: &Table) {
+    fn vertical_wrap(&mut self, text: &str, x: f32, y: f32, size: f32, max_chars: usize, line_spacing: f32) {
         let (mut cx, mut cy, mut count) = (x, y, 0usize);
         for ch in text.chars() {
             if ch == '\n' {
@@ -201,23 +101,39 @@ impl Painter<'_> {
                 cy = y;
                 count = 0;
             }
-            let mut a = if hanging {
-                self.t.hanging.get(&ch).or_else(|| adj.get(&ch)).copied().unwrap_or_default()
-            } else {
-                adj.get(&ch).copied().unwrap_or_default()
-            };
             if hanging {
-                a.y += size * spacing;
-            }
-            self.glyph(ch, cx, cy, size, a);
-            if hanging {
+                // ぶら下げ: 前の行の末尾（1 マス上）に置く
+                let has_own = self.adj.tables.get(&Field::Hanging).is_some_and(|t| t.contains_key(&ch));
+                let field = if has_own { Field::Hanging } else { Field::Body };
+                let a = self.adj.get(field, ch);
+                self.glyph(ch, cx, cy + size, size, field, a);
                 cx -= line_spacing;
                 cy = y;
                 count = 0;
             } else {
-                cy -= size * spacing;
+                let a = self.adj.get(Field::Body, ch);
+                self.glyph(ch, cx, cy, size, Field::Body, a);
+                cy -= size;
                 count += 1;
             }
+        }
+    }
+
+    /// 氏名とふりがな（同じ調整表を使う）。
+    fn name(&mut self, name: &str, furigana: &str, x: f32, y: f32) {
+        let mut y = y;
+        for ch in name.chars() {
+            let a = self.adj.get(Field::Name, ch);
+            self.glyph(ch, x, y, BIG_SIZE, Field::Name, a);
+            y -= BIG_SIZE;
+        }
+        if !name.is_empty() && !furigana.is_empty() {
+            y -= 0.5;
+        }
+        for ch in furigana.chars() {
+            let a = self.adj.get(Field::Name, ch);
+            self.glyph(ch, x + 2.75, y, FURIGANA_SIZE, Field::Name, a);
+            y -= FURIGANA_SIZE;
         }
     }
 
@@ -267,7 +183,7 @@ fn wrap_lines(text: &str, max_chars: usize) -> Vec<String> {
 }
 
 /// 縦書き折り返し時に増える行数（0 なら 1 行に収まる）。
-fn wrap_count(text: &str, max_chars: usize) -> usize {
+pub fn wrap_count(text: &str, max_chars: usize) -> usize {
     if text.is_empty() {
         return 0;
     }
@@ -298,10 +214,14 @@ fn wrap_count(text: &str, max_chars: usize) -> usize {
 }
 
 /// 行数に応じて開始 x を選ぶ（行が増えるほど右から書き始める）。
-fn pick_x(options: &[f32], text: &str, max_chars: usize) -> f32 {
-    let n = wrap_count(text, max_chars);
+fn pick_x(options: &[f32], text: &str) -> f32 {
+    let n = wrap_count(text, BODY_MAX_CHARS);
     options[n.min(options.len() - 1)]
 }
+
+/// 釈文・コメントが入りきる行数。
+pub const SHAKUBUN_MAX_LINES: usize = SHAKUBUN_X.len();
+pub const COMMENT_MAX_LINES: usize = COMMENT_X.len();
 
 // ==========================================
 // 名票 1 枚
@@ -313,6 +233,11 @@ fn top(y: f32) -> f32 {
 fn bottom(y: f32) -> f32 {
     y + DY_BOTTOM
 }
+
+/// 欄の高さの目安（はみ出し判定用・pt）。
+pub const DEPARTMENT_YEAR_SPACE: f32 = 260.0;
+pub const NAME_SPACE: f32 = 265.0;
+pub const WORK_INFO_SPACE: f32 = 550.0;
 
 fn draw_card(p: &mut Painter, e: &Entry, ox: f32) {
     // 枠線
@@ -330,54 +255,46 @@ fn draw_card(p: &mut Painter, e: &Entry, ox: f32) {
         p.line(start, dash_y, start + HALF_WIDTH, dash_y, 0.3, 0.0, Some((1.0, 5.0)));
     }
 
-    let t = p.t;
+    p.vertical(&e.department_year, 250.0 + ox, top(780.0), BIG_SIZE, Field::DepartmentYear);
+    p.name(&e.name, &e.furigana, 250.0 + ox, top(495.0));
+    p.vertical(&e.work_info, 206.0 + ox, top(780.0), BIG_SIZE, Field::WorkInfo);
 
-    // 学部学年
-    p.vertical(&e.department_year, 250.0 + ox, top(780.0), 18.0, 1.0, &t.department_year);
-
-    // 名前とふりがな
-    let (x, mut y) = (250.0 + ox, top(495.0));
-    for ch in e.name.chars() {
-        let a = t.name.get(&ch).copied().unwrap_or_default();
-        p.glyph(ch, x, y, 18.0, a);
-        y -= 18.0;
-    }
-    if !e.name.is_empty() && !e.furigana.is_empty() {
-        y -= 0.5;
-    }
-    for ch in e.furigana.chars() {
-        let a = t.name.get(&ch).copied().unwrap_or_default();
-        p.glyph(ch, x + 2.75, y, 13.0, a);
-        y -= 13.0;
-    }
-
-    // 作品情報
-    p.vertical(&e.work_info, 206.0 + ox, top(780.0), 18.0, 1.0, &t.work_info);
-
-    // 釈文・コメント
-    let x = pick_x(&[152.0, 162.0, 172.0], &e.shakubun, 55) + ox;
-    p.vertical_wrap(&e.shakubun, x, top(786.0), 10.0, 1.0, 55, 20.0, &t.punctuation);
-    let x = pick_x(&[70.0, 80.0, 85.0, 95.0, 105.0], &e.comment, 55) + ox;
-    p.vertical_wrap(&e.comment, x, top(786.0), 10.0, 1.0, 55, 20.0, &t.punctuation);
+    let x = pick_x(&SHAKUBUN_X, &e.shakubun) + ox;
+    p.vertical_wrap(&e.shakubun, x, top(786.0), BODY_SIZE, BODY_MAX_CHARS, BODY_LINE_SPACING);
+    let x = pick_x(&COMMENT_X, &e.comment) + ox;
+    p.vertical_wrap(&e.comment, x, top(786.0), BODY_SIZE, BODY_MAX_CHARS, BODY_LINE_SPACING);
 
     // 下段（臨書の解説欄）
     p.horizontal_wrap(&e.rinsho_kaisetsu, 25.0 + ox, bottom(170.0), 10.0, 25, false);
     p.horizontal_wrap(&e.work_info_exp, 150.0 + ox, bottom(190.0), 14.0, 25, true);
 }
 
-fn center_line(p: &mut Painter) {
-    p.line(HALF_WIDTH, 0.0, HALF_WIDTH, PAGE_HEIGHT, 0.5, 0.5, Some((2.0, 4.0)));
-}
-
 /// 1 ページ分の描画命令。`right` が None なら左側だけ（個別出力）。
-pub fn page(left: &Entry, right: Option<&Entry>, with_center_line: bool) -> Vec<Op> {
-    let mut p = Painter { ops: Vec::new(), t: tables() };
+pub fn page(left: &Entry, right: Option<&Entry>, with_center_line: bool, adj: &Adjustments) -> Vec<Op> {
+    let mut p = Painter { ops: Vec::new(), adj };
     draw_card(&mut p, left, OFFSET_LEFT);
     if let Some(r) = right {
         draw_card(&mut p, r, OFFSET_RIGHT);
     }
     if with_center_line {
-        center_line(&mut p);
+        p.line(HALF_WIDTH, 0.0, HALF_WIDTH, PAGE_HEIGHT, 0.5, 0.5, Some((2.0, 4.0)));
+    }
+    p.ops
+}
+
+/// 文字調整画面用: 1 つの欄だけを、原点 (0, 0) から下へ縦書きした描画命令。
+/// 「氏名・ふりがな」は `／` の後ろをふりがなとして描く。
+/// 「行末のぶら下げ」は 4 文字で折り返して、5 文字目以降の句読点をぶら下げる。
+pub fn field_sample(field: Field, text: &str, adj: &Adjustments) -> Vec<Op> {
+    let mut p = Painter { ops: Vec::new(), adj };
+    match field {
+        Field::DepartmentYear | Field::WorkInfo => p.vertical(text, 0.0, 0.0, BIG_SIZE, field),
+        Field::Name => {
+            let (name, furi) = text.split_once('／').unwrap_or((text, ""));
+            p.name(name, furi, 0.0, 0.0);
+        }
+        Field::Body => p.vertical_wrap(text, 0.0, 0.0, BODY_SIZE, BODY_MAX_CHARS, BODY_LINE_SPACING),
+        Field::Hanging => p.vertical_wrap(text, 0.0, 0.0, BODY_SIZE, 4, BODY_LINE_SPACING),
     }
     p.ops
 }
@@ -392,5 +309,13 @@ mod tests {
         assert_eq!(wrap_lines("あ\nいう", 5), vec!["あ", "いう"]);
         assert_eq!(wrap_count("あいうえ", 2), 1);
         assert_eq!(wrap_count("あい。", 2), 0);
+    }
+
+    #[test]
+    fn hanging_uses_own_table() {
+        let ops = field_sample(Field::Hanging, "あいうえ。", &Adjustments::default());
+        let Op::Glyph { field, cell, .. } = ops.last().unwrap() else { panic!() };
+        assert_eq!(*field, Field::Hanging);
+        assert_eq!(*cell, (0.0, -3.0 * BODY_SIZE)); // 4 文字目と同じマスに重ね、調整値で下へずらす
     }
 }

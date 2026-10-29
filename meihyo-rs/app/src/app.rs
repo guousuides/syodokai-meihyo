@@ -1,0 +1,620 @@
+//! アプリ全体の状態と、上部バー・左メニュー・下部ステータスなどの枠組み。
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Sense, Stroke};
+use meihyo_core::{Adjustments, Entry, Issue, Severity, Sheet};
+
+use crate::fonts;
+use crate::theme;
+use crate::views;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Overview,
+    Review,
+    Table,
+    Adjust,
+    Fonts,
+}
+
+/// 開いている CSV。
+pub struct Doc {
+    pub sheet: Sheet,
+    pub path: Option<PathBuf>,
+    pub dirty: bool,
+    pub entries: Vec<Entry>,
+    pub issues: Vec<Vec<Issue>>,
+}
+
+impl Doc {
+    pub fn new(sheet: Sheet, path: Option<PathBuf>) -> Self {
+        let mut doc = Doc { sheet, path, dirty: false, entries: Vec::new(), issues: Vec::new() };
+        doc.refresh();
+        doc
+    }
+
+    /// 表から名票データとチェック結果を作り直す。
+    pub fn refresh(&mut self) {
+        self.entries = self.sheet.entries();
+        self.issues = self.entries.iter().map(meihyo_core::review).collect();
+    }
+
+    /// 編集したときに呼ぶ。
+    pub fn edited(&mut self) {
+        self.dirty = true;
+        self.refresh();
+    }
+
+    pub fn title(&self) -> String {
+        self.path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "新しい CSV".into())
+    }
+
+    pub fn errors(&self, row: usize) -> usize {
+        self.issues[row].iter().filter(|i| i.severity == Severity::Error).count()
+    }
+
+    pub fn people_with_issues(&self) -> usize {
+        self.issues.iter().filter(|i| !i.is_empty()).count()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum StatusKind {
+    Ok,
+    Error,
+    Info,
+}
+
+pub struct Status {
+    pub kind: StatusKind,
+    pub text: String,
+    pub at: Instant,
+}
+
+/// 保存していない変更があるときに確認してから行う操作。
+#[derive(Clone)]
+enum Pending {
+    Open(Option<PathBuf>),
+    New,
+    Close,
+}
+
+pub struct App {
+    pub doc: Option<Doc>,
+    pub adj: Adjustments,
+    adj_path: Option<PathBuf>,
+    pub mode: Mode,
+    /// 選択中の人（行番号）
+    pub selected: usize,
+    pub status: Option<Status>,
+    pub review: views::review::State,
+    pub table: views::table::State,
+    pub adjust: views::adjust::State,
+    pub fonts: fonts::Store,
+    pub fonts_view: views::fonts::State,
+    /// 全画面プレビュー中か（true なら 2 人分の印刷イメージ）
+    pub fullscreen: Option<bool>,
+    pending: Option<Pending>,
+    allow_close: bool,
+}
+
+impl App {
+    pub fn new(ctx: &egui::Context) -> Self {
+        let config_dir = directories::ProjectDirs::from("jp", "syodokai", "meihyo").map(|d| d.config_dir().to_path_buf());
+        let adj_path = config_dir.as_ref().map(|d| d.join("adjustments.json"));
+        let mut status = None;
+        let (fonts, font_error) = fonts::Store::load(config_dir.as_deref());
+        crate::theme::set_fonts(ctx, &fonts.files());
+        if let Some(e) = font_error {
+            status = Some(Status { kind: StatusKind::Error, text: e, at: Instant::now() });
+        }
+        let adj = match adj_path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
+            Some(json) => Adjustments::from_json(&json).unwrap_or_else(|e| {
+                status = Some(Status { kind: StatusKind::Error, text: e, at: Instant::now() });
+                Adjustments::default()
+            }),
+            None => Adjustments::default(),
+        };
+        App {
+            doc: None,
+            adj,
+            adj_path,
+            mode: Mode::Overview,
+            selected: 0,
+            status,
+            review: Default::default(),
+            table: Default::default(),
+            adjust: Default::default(),
+            fonts,
+            fonts_view: Default::default(),
+            fullscreen: None,
+            pending: None,
+            allow_close: false,
+        }
+    }
+
+    pub fn ok(&mut self, text: impl Into<String>) {
+        self.status = Some(Status { kind: StatusKind::Ok, text: text.into(), at: Instant::now() });
+    }
+    pub fn error(&mut self, text: impl Into<String>) {
+        self.status = Some(Status { kind: StatusKind::Error, text: text.into(), at: Instant::now() });
+    }
+    pub fn info(&mut self, text: impl Into<String>) {
+        self.status = Some(Status { kind: StatusKind::Info, text: text.into(), at: Instant::now() });
+    }
+
+    /// 文字調整の値を保存する（変更のたびに自動で呼ぶ）。
+    pub fn save_adjustments(&mut self) {
+        let Some(path) = &self.adj_path else { return };
+        let result = path
+            .parent()
+            .map(std::fs::create_dir_all)
+            .transpose()
+            .and_then(|_| std::fs::write(path, self.adj.to_json()));
+        if let Err(e) = result {
+            self.error(format!("文字調整を保存できませんでした: {e}"));
+        }
+    }
+
+    pub fn enter_fullscreen(&mut self, ctx: &egui::Context) {
+        self.fullscreen = Some(false);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+    }
+
+    fn exit_fullscreen(&mut self, ctx: &egui::Context) {
+        self.fullscreen = None;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+    }
+
+    /// 全画面プレビュー。← → で人を送り、Esc で戻る。
+    fn fullscreen_view(&mut self, ui: &mut egui::Ui) {
+        let Some(two_up) = self.fullscreen else { return };
+        let Some(doc) = &self.doc else {
+            self.exit_fullscreen(&ui.ctx().clone());
+            return;
+        };
+        let n = doc.entries.len();
+        let step = if two_up { 2 } else { 1 };
+        let first = if two_up { self.selected / 2 * 2 } else { self.selected };
+        let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut next = None;
+        let mut toggle = false;
+        let mut glyph = None;
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(Color32::from_gray(28)).inner_margin(Margin::same(16)))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let light = |t: String| RichText::new(t).color(Color32::from_gray(235));
+                    if ui.add_enabled(first > 0, egui::Button::new("◀  前へ")).clicked() {
+                        next = Some(first.saturating_sub(step));
+                    }
+                    let names = if two_up {
+                        doc.entries[first..(first + 2).min(n)].iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join("・")
+                    } else {
+                        doc.entries[first].name.clone()
+                    };
+                    ui.label(light(format!("{}　{} / {n}", names, first + 1)).size(18.0));
+                    if ui.add_enabled(first + step < n, egui::Button::new("次へ  ▶")).clicked() {
+                        next = Some(first + step);
+                    }
+                    ui.add_space(16.0);
+                    // 暗い背景なので、選ばれていない方は明るい文字にする
+                    let choice = |on: bool, t: &str| RichText::new(t).color(if on { theme::INK } else { Color32::from_gray(225) });
+                    if ui.selectable_label(!two_up, choice(!two_up, "1 人分")).clicked() && two_up {
+                        toggle = true;
+                    }
+                    if ui.selectable_label(two_up, choice(two_up, "印刷イメージ（A4・2 人）")).clicked() && !two_up {
+                        toggle = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("閉じる（Esc）").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                let (ops, page) = if two_up {
+                    let ops = meihyo_core::page(&doc.entries[first], doc.entries.get(first + 1), true, &self.adj);
+                    (ops, egui::vec2(meihyo_core::PAGE_WIDTH, meihyo_core::PAGE_HEIGHT))
+                } else {
+                    let ops = meihyo_core::page(&doc.entries[first], None, false, &self.adj);
+                    (ops, egui::vec2(meihyo_core::HALF_WIDTH, meihyo_core::PAGE_HEIGHT))
+                };
+                let id = if two_up { "full_two" } else { "full_one" };
+                glyph = crate::render::zoom_preview(ui, id, &ops, page, true, false).glyph;
+            });
+
+        if ui.input(|i| i.key_pressed(egui::Key::ArrowRight)) && first + step < n {
+            next = Some(first + step);
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::ArrowLeft)) && first > 0 {
+            next = Some(first.saturating_sub(step));
+        }
+        if let Some(i) = next {
+            self.selected = i;
+        }
+        if toggle {
+            self.fullscreen = Some(!two_up);
+        }
+        if let Some((field, ch)) = glyph {
+            self.adjust.select(field, ch);
+            self.mode = Mode::Adjust;
+            close = true;
+        }
+        if close {
+            self.exit_fullscreen(&ui.ctx().clone());
+        }
+    }
+
+    /// 追加フォントを変えたあとに呼ぶ（画面のフォントとチェック結果を作り直す）。
+    pub fn fonts_changed(&mut self, ctx: &egui::Context, result: Result<(), String>) {
+        crate::theme::set_fonts(ctx, &self.fonts.files());
+        if let Some(doc) = &mut self.doc {
+            doc.refresh();
+        }
+        match result {
+            Ok(()) => self.ok("フォントの設定を変更しました。"),
+            Err(e) => self.error(e),
+        }
+    }
+
+    pub fn font_added(&mut self, ctx: &egui::Context, result: Result<String, String>) {
+        match result {
+            Ok(name) => {
+                self.fonts_changed(ctx, Ok(()));
+                self.ok(format!("「{name}」を追加しました。"));
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
+    pub fn adjustments_path(&self) -> Option<&PathBuf> {
+        self.adj_path.as_ref()
+    }
+
+    pub fn selected_entry(&self) -> Option<&Entry> {
+        self.doc.as_ref().and_then(|d| d.entries.get(self.selected))
+    }
+
+    // --- ファイル操作 ---
+
+    fn is_dirty(&self) -> bool {
+        self.doc.as_ref().is_some_and(|d| d.dirty)
+    }
+
+    fn request(&mut self, action: Pending) {
+        if self.is_dirty() {
+            self.pending = Some(action);
+        } else {
+            self.run(action);
+        }
+    }
+
+    fn run(&mut self, action: Pending) {
+        match action {
+            Pending::Open(path) => self.open(path),
+            Pending::New => {
+                let sheet = Sheet {
+                    headers: meihyo_core::STANDARD_COLUMNS.iter().map(|s| s.to_string()).collect(),
+                    rows: Vec::new(),
+                };
+                let mut doc = Doc::new(sheet, None);
+                doc.sheet.rows.push(doc.sheet.empty_row());
+                doc.edited();
+                self.doc = Some(doc);
+                self.selected = 0;
+                self.mode = Mode::Review;
+                self.info("新しい CSV を作りました。レビュー画面で入力できます。");
+            }
+            Pending::Close => {
+                self.allow_close = true;
+            }
+        }
+    }
+
+    pub fn open_path(&mut self, path: PathBuf) {
+        self.open(Some(path));
+    }
+
+    pub fn open_dialog(&mut self) {
+        self.request(Pending::Open(None));
+    }
+
+    fn open(&mut self, path: Option<PathBuf>) {
+        let path = match path {
+            Some(p) => p,
+            None => match rfd::FileDialog::new().set_title("CSV を開く").add_filter("CSV", &["csv"]).pick_file() {
+                Some(p) => p,
+                None => return,
+            },
+        };
+        let result = std::fs::read(&path)
+            .map_err(|e| format!("ファイルを読めませんでした: {e}"))
+            .and_then(|b| Sheet::parse(&b));
+        match result {
+            Ok(sheet) => {
+                let doc = Doc::new(sheet, Some(path));
+                let n = doc.entries.len();
+                let flagged = doc.people_with_issues();
+                self.doc = Some(doc);
+                self.selected = 0;
+                self.table = Default::default();
+                if flagged > 0 {
+                    self.info(format!("{n} 名分を読み込みました。要確認が {flagged} 名います（レビューで確認できます）。"));
+                } else {
+                    self.ok(format!("{n} 名分を読み込みました。"));
+                }
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
+    pub fn save(&mut self, save_as: bool) -> bool {
+        let Some(doc) = &mut self.doc else { return false };
+        let path = match (&doc.path, save_as) {
+            (Some(p), false) => p.clone(),
+            _ => {
+                let name = doc.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+                match rfd::FileDialog::new()
+                    .set_title("CSV を保存")
+                    .set_file_name(name.unwrap_or_else(|| "名票.csv".into()))
+                    .add_filter("CSV", &["csv"])
+                    .save_file()
+                {
+                    Some(p) => p,
+                    None => return false,
+                }
+            }
+        };
+        match std::fs::write(&path, doc.sheet.to_csv()) {
+            Ok(()) => {
+                doc.path = Some(path.clone());
+                doc.dirty = false;
+                self.ok(format!("保存しました（UTF-8）：{}", path.display()));
+                true
+            }
+            Err(e) => {
+                self.error(format!("保存できませんでした: {e}"));
+                false
+            }
+        }
+    }
+
+    // --- 画面の枠組み ---
+
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("top")
+            .frame(egui::Frame::new().fill(theme::SURFACE).inner_margin(Margin::symmetric(20, 12)))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("名票作成").size(22.0).strong());
+                    ui.add_space(12.0);
+                    if let Some(doc) = &self.doc {
+                        ui.label(RichText::new(doc.title()).color(theme::MUTED));
+                        if doc.dirty {
+                            theme::tag(ui, "未保存の変更", theme::ACCENT, false);
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let has_doc = self.doc.is_some();
+                        if ui.add_enabled(has_doc, egui::Button::new("名前を付けて保存…")).clicked() {
+                            self.save(true);
+                        }
+                        let dirty = self.is_dirty();
+                        if ui.add_enabled(has_doc && dirty, theme::primary("保存")).on_hover_text("Ctrl+S").clicked() {
+                            self.save(false);
+                        }
+                        if ui.button("開く…").on_hover_text("Ctrl+O").clicked() {
+                            self.open_dialog();
+                        }
+                        if ui.button("新規").clicked() {
+                            self.request(Pending::New);
+                        }
+                    });
+                });
+            });
+        // 区切り線
+        let rect = ui.max_rect();
+        ui.painter().hline(rect.x_range(), rect.top() - 0.5, Stroke::new(1.0, theme::LINE));
+    }
+
+    fn nav(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::left("nav")
+            .exact_size(196.0)
+            .resizable(false)
+            .frame(egui::Frame::new().fill(theme::PAPER).inner_margin(Margin { left: 12, right: 12, top: 18, bottom: 12 }))
+            .show(ui, |ui| {
+                let flagged = self.doc.as_ref().map(|d| d.people_with_issues()).unwrap_or(0);
+                let count = self.doc.as_ref().map(|d| d.entries.len());
+                let items = [
+                    (Mode::Overview, "一覧・PDF 出力", count.map(|n| format!("{n} 名")), None),
+                    (Mode::Review, "レビュー", (flagged > 0).then(|| format!("要確認 {flagged}")), Some(theme::ACCENT)),
+                    (Mode::Table, "表で編集", None, None),
+                    (Mode::Adjust, "文字の位置調整", None, None),
+                    (Mode::Fonts, "フォント", None, None),
+                ];
+                for (mode, label, badge, badge_color) in items {
+                    if nav_item(ui, self.mode == mode, label, badge.as_deref(), badge_color) {
+                        self.mode = mode;
+                    }
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    ui.label(RichText::new("フォント：IPAex明朝（同梱）").size(11.5).color(theme::MUTED));
+                });
+            });
+    }
+
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::bottom("status")
+            .exact_size(34.0)
+            .frame(egui::Frame::new().fill(theme::SURFACE).inner_margin(Margin::symmetric(20, 6)))
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| match &self.status {
+                    Some(s) => {
+                        let (color, mark) = match s.kind {
+                            StatusKind::Ok => (theme::OK, "完了"),
+                            StatusKind::Error => (theme::ERR, "エラー"),
+                            StatusKind::Info => (theme::INK, "お知らせ"),
+                        };
+                        let fade = s.kind != StatusKind::Error && s.at.elapsed() > Duration::from_secs(12);
+                        let color = if fade { theme::MUTED } else { color };
+                        ui.label(RichText::new(format!("【{mark}】{}", s.text)).color(color));
+                    }
+                    None => {
+                        ui.label(RichText::new("CSV を開くか、ウィンドウにドラッグ＆ドロップしてください。").color(theme::MUTED));
+                    }
+                });
+            });
+    }
+
+    fn welcome(&mut self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(ui.available_height() * 0.2);
+            theme::card().show(ui, |ui| {
+                ui.set_width(460.0);
+                ui.vertical_centered(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("名票を作りましょう").size(24.0).strong());
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("Google フォームから書き出した CSV を開いてください。\nUTF-8・Shift_JIS のどちらでも読み込めます。").color(theme::MUTED));
+                    ui.add_space(16.0);
+                    if ui.add(theme::primary("  CSV ファイルを開く…  ").min_size(egui::vec2(220.0, 44.0))).clicked() {
+                        self.open_dialog();
+                    }
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("ここにファイルをドラッグ＆ドロップしても開けます").size(12.5).color(theme::MUTED));
+                    ui.add_space(10.0);
+                    if ui.link("空の CSV から作る").clicked() {
+                        self.request(Pending::New);
+                    }
+                    ui.add_space(4.0);
+                });
+            });
+        });
+    }
+
+    fn confirm_modal(&mut self, ctx: &egui::Context) {
+        let Some(action) = self.pending.clone() else { return };
+        let mut choice = None;
+        egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.label(RichText::new("保存していない変更があります").size(18.0).strong());
+            ui.add_space(4.0);
+            ui.label("CSV の編集内容を保存しますか？");
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.add(theme::primary("保存する")).clicked() {
+                    choice = Some(0);
+                }
+                if ui.button("保存しない").clicked() {
+                    choice = Some(1);
+                }
+                if ui.button("キャンセル").clicked() {
+                    choice = Some(2);
+                }
+            });
+        });
+        match choice {
+            Some(0) => {
+                self.pending = None;
+                if self.save(false) {
+                    self.run(action);
+                }
+            }
+            Some(1) => {
+                self.pending = None;
+                if let Some(doc) = &mut self.doc {
+                    doc.dirty = false;
+                }
+                self.run(action);
+            }
+            Some(_) => self.pending = None,
+            None => {}
+        }
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::S))) {
+            self.save(false);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::O))) {
+            self.open_dialog();
+        }
+        let dropped = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
+        if let Some(path) = dropped {
+            self.request(Pending::Open(Some(path)));
+        }
+        // 閉じるときの確認
+        if ctx.input(|i| i.viewport().close_requested()) && self.is_dirty() && !self.allow_close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.pending = Some(Pending::Close);
+        }
+        if self.allow_close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.shortcuts(&ctx);
+        if self.fullscreen.is_some() {
+            self.fullscreen_view(ui);
+            self.confirm_modal(&ctx);
+            return;
+        }
+        self.top_bar(ui);
+        self.status_bar(ui);
+        self.nav(ui);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(theme::PAPER).inner_margin(Margin::same(20)))
+            .show(ui, |ui| {
+                if self.mode == Mode::Adjust {
+                    views::adjust::show(self, ui);
+                } else if self.mode == Mode::Fonts {
+                    views::fonts::show(self, ui);
+                } else if self.doc.is_none() {
+                    self.welcome(ui);
+                } else {
+                    match self.mode {
+                        Mode::Overview => views::overview::show(self, ui),
+                        Mode::Review => views::review::show(self, ui),
+                        Mode::Table => views::table::show(self, ui),
+                        Mode::Adjust | Mode::Fonts => unreachable!(),
+                    }
+                }
+            });
+        self.confirm_modal(&ctx);
+    }
+}
+
+fn nav_item(ui: &mut egui::Ui, selected: bool, label: &str, badge: Option<&str>, badge_color: Option<Color32>) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), Sense::click());
+    let painter = ui.painter();
+    if selected {
+        painter.rect_filled(rect, CornerRadius::same(8), theme::SURFACE);
+        painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, theme::LINE), egui::StrokeKind::Inside);
+        let bar = egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 9.0), egui::vec2(3.0, rect.height() - 18.0));
+        painter.rect_filled(bar, CornerRadius::same(2), theme::ACCENT);
+    } else if response.hovered() {
+        painter.rect_filled(rect, CornerRadius::same(8), theme::HOVER);
+    }
+    let color = if selected { theme::INK } else { Color32::from_rgb(0x4a, 0x45, 0x3f) };
+    let font = egui::FontId::proportional(15.0);
+    painter.text(rect.left_center() + egui::vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, label, font, color);
+    if let Some(badge) = badge {
+        let color = badge_color.unwrap_or(theme::MUTED);
+        painter.text(rect.right_center() - egui::vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, badge, egui::FontId::proportional(12.0), color);
+    }
+    ui.add_space(4.0);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}

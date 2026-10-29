@@ -5,30 +5,36 @@ use printpdf::{
     Point, Pt, TextMatrix, TextRenderingMode,
 };
 
+use crate::adjust::Adjustments;
 use crate::data::Entry;
-use crate::font::FONT_BYTES;
+use crate::font;
 use crate::layout::{self, Op, BOLD_WIDTH_RATIO, PAGE_HEIGHT, PAGE_WIDTH, USE_BOLD};
 
 /// 全員分を 1 つの PDF に（1 ページに 2 人）。
-pub fn combined_pdf(entries: &[Entry]) -> Result<Vec<u8>, String> {
+pub fn combined_pdf(entries: &[Entry], adj: &Adjustments) -> Result<Vec<u8>, String> {
     let pages: Vec<Vec<Op>> = entries
         .chunks(2)
-        .map(|pair| layout::page(&pair[0], pair.get(1), true))
+        .map(|pair| layout::page(&pair[0], pair.get(1), true, adj))
         .collect();
     build("名票", &pages)
 }
 
 /// 1 人分の PDF。
-pub fn individual_pdf(entry: &Entry) -> Result<Vec<u8>, String> {
-    build(&entry.name, &[layout::page(entry, None, false)])
+pub fn individual_pdf(entry: &Entry, adj: &Adjustments) -> Result<Vec<u8>, String> {
+    build(&entry.name, &[layout::page(entry, None, false, adj)])
 }
 
 fn build(title: &str, pages: &[Vec<Op>]) -> Result<Vec<u8>, String> {
     let (w, h) = (Mm::from(Pt(PAGE_WIDTH)), Mm::from(Pt(PAGE_HEIGHT)));
     let (doc, first_page, first_layer) = PdfDocument::new(title, w, h, "名票");
-    let font = doc
-        .add_external_font(FONT_BYTES)
-        .map_err(|e| format!("フォントの埋め込みに失敗しました: {e}"))?;
+    // 0 番が同梱フォント、1 番以降が追加フォント（font::pick の番号と同じ）
+    let fonts = font::all_fonts()
+        .iter()
+        .map(|f| {
+            doc.add_external_font(f.bytes.as_slice())
+                .map_err(|e| format!("フォント「{}」の埋め込みに失敗しました: {e}", f.name))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
 
     for (i, ops) in pages.iter().enumerate() {
         let layer = if i == 0 {
@@ -38,23 +44,44 @@ fn build(title: &str, pages: &[Vec<Op>]) -> Result<Vec<u8>, String> {
             doc.get_page(p).get_layer(l)
         };
         for op in ops {
-            draw(&layer, &font, op);
+            draw(&layer, &fonts, op);
         }
     }
     doc.save_to_bytes().map_err(|e| format!("PDF の書き出しに失敗しました: {e}"))
 }
 
-fn draw(layer: &PdfLayerReference, font: &IndirectFontRef, op: &Op) {
+fn font_for(fonts: &[IndirectFontRef], c: char) -> &IndirectFontRef {
+    &fonts[font::pick(c).unwrap_or(0)]
+}
+
+fn draw(layer: &PdfLayerReference, fonts: &[IndirectFontRef], op: &Op) {
     match op {
-        Op::Glyph { ch, x, y, size, angle } => {
+        Op::Glyph { ch, x, y, size, angle, .. } => {
             let (sin, cos) = angle.unwrap_or(0.0).to_radians().sin_cos();
             // 回転後の座標系で (0, -size/4) ずらす（旧版の reportlab と同じ）
             let d = if angle.is_some() { size / 4.0 } else { 0.0 };
             let (ox, oy) = (x + d * sin, y - d * cos);
-            text(layer, font, *size, [cos, sin, -sin, cos, ox, oy], &ch.to_string());
+            text(layer, font_for(fonts, *ch), *size, [cos, sin, -sin, cos, ox, oy], &ch.to_string());
         }
         Op::Text { text: s, x, y, size } => {
-            text(layer, font, *size, [1.0, 0.0, 0.0, 1.0, *x, *y], s);
+            // フォントが変わるところで区切って、順に並べる
+            let mut cx = *x;
+            let mut run = String::new();
+            let mut run_font = None;
+            let chars: Vec<char> = s.chars().collect();
+            for (i, &c) in chars.iter().enumerate() {
+                let f = font::pick(c).unwrap_or(0);
+                if run_font.is_some_and(|rf| rf != f) {
+                    text(layer, &fonts[run_font.unwrap()], *size, [1.0, 0.0, 0.0, 1.0, cx, *y], &run);
+                    cx += font::text_width(&run, *size);
+                    run.clear();
+                }
+                run_font = Some(f);
+                run.push(c);
+                if i + 1 == chars.len() {
+                    text(layer, &fonts[f], *size, [1.0, 0.0, 0.0, 1.0, cx, *y], &run);
+                }
+            }
         }
         Op::Line { x1, y1, x2, y2, width, gray, dash } => {
             layer.save_graphics_state();
