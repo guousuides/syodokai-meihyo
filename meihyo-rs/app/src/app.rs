@@ -430,11 +430,11 @@ impl App {
                         let has_doc = self.doc.is_some();
                         let dirty = self.is_dirty();
                         // 保存するものがあるときだけ強調ボタンにする
-                        let save = if dirty { theme::primary("保存") } else { egui::Button::new("保存") };
+                        let save = if dirty { theme::primary("保存  Ctrl+S") } else { egui::Button::new("保存  Ctrl+S") };
                         if ui.add_enabled(has_doc && dirty, save).on_hover_text("Ctrl+S").clicked() {
                             self.save(false);
                         }
-                        if ui.add_enabled(has_doc, theme::ghost("名前を付けて保存…")).clicked() {
+                        if ui.add_enabled(has_doc, theme::ghost("名前を付けて保存…")).on_hover_text("Ctrl+Shift+S").clicked() {
                             self.save(true);
                         }
                         if ui.add(theme::ghost("開く…")).on_hover_text("Ctrl+O").clicked() {
@@ -633,11 +633,18 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        use egui::{Key, KeyboardShortcut, Modifiers};
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::S))) {
-            self.save(false);
+        use egui::Key;
+        // Ctrl+Shift+S を先に見る（Ctrl+S と取り違えないように）
+        if shortcut(ctx, Key::S, true) {
+            if self.doc.is_some() {
+                self.save(true);
+            }
+        } else if shortcut(ctx, Key::S, false) {
+            if self.doc.is_some() {
+                self.save(false);
+            }
         }
-        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::O))) {
+        if shortcut(ctx, Key::O, false) {
             self.open_dialog();
         }
         let dropped = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
@@ -653,6 +660,19 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
+}
+
+/// Ctrl（Mac は ⌘）＋キーが押されたか。押されていればそのキー入力を使い切る。
+/// 日本語入力（IME）がオンでも効くように、文字ではなくキーの位置（physical_key）でも判定する。
+fn shortcut(ctx: &egui::Context, key: egui::Key, shift: bool) -> bool {
+    ctx.input_mut(|i| {
+        let pos = i.events.iter().position(|e| {
+            matches!(e, egui::Event::Key { key: k, physical_key, pressed: true, modifiers, .. }
+                if (*k == key || *physical_key == Some(key))
+                    && modifiers.command && !modifiers.alt && modifiers.shift == shift)
+        });
+        pos.map(|p| i.events.remove(p)).is_some()
+    })
 }
 
 impl eframe::App for App {
