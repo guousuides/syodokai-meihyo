@@ -4,6 +4,7 @@ pub mod adjust;
 pub mod direct;
 pub mod fonts;
 pub mod overview;
+pub mod print;
 pub mod review;
 pub mod table;
 

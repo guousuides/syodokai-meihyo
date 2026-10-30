@@ -13,6 +13,7 @@ use crate::views;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Overview,
+    Print,
     Direct,
     Review,
     Table,
@@ -96,6 +97,7 @@ pub struct App {
     pub status: Option<Status>,
     pub review: views::review::State,
     pub table: views::table::State,
+    pub print: views::print::State,
     pub adjust: views::adjust::State,
     pub direct: views::direct::State,
     pub fonts: fonts::Store,
@@ -135,6 +137,7 @@ impl App {
             status,
             review: Default::default(),
             table: Default::default(),
+            print: Default::default(),
             adjust: Default::default(),
             direct: Default::default(),
             fonts,
@@ -509,6 +512,7 @@ impl App {
                         "名票",
                         vec![
                             (Mode::Overview, "一覧・PDF 出力", count.map(|n| (format!("{n}"), theme::MUTED))),
+                            (Mode::Print, "PDF 全体の確認", count.map(|n| (format!("{} 枚", n.div_ceil(meihyo_core::per_page(self.kind))), theme::MUTED))),
                             (Mode::Direct, "名票に直接入力", None),
                             (Mode::Review, "レビュー", (flagged > 0).then(|| (format!("{flagged}"), theme::WARN))),
                             (Mode::Table, "表で編集", None),
@@ -703,6 +707,7 @@ impl eframe::App for App {
                         Mode::Overview => views::overview::show(self, ui),
                         Mode::Review => views::review::show(self, ui),
                         Mode::Table => views::table::show(self, ui),
+                        Mode::Print => views::print::show(self, ui),
                         Mode::Adjust | Mode::Fonts | Mode::Direct => unreachable!(),
                     }
                 }
