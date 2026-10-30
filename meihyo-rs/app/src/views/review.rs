@@ -18,7 +18,7 @@ const BASIC: [&str; 8] = ["氏名", "ふりがな", "学部", "学年", "作品�
 const BASIC_GROUP: [&str; 7] = ["団体名", "氏名", "ふりがな", "作品形式", "作者名", "創作の種類", "再提出"];
 
 /// 新入生は作品の列も含めて、フォームの列そのまま。
-const BASIC_FRESHMAN: [&str; 8] = ["学部", "学年", "姓", "名", "ふりがな(姓)", "ふりがな(名)", "作品名", "コメント"];
+const BASIC_FRESHMAN: [&str; 7] = ["名前", "ふりがな", "学部", "学年", "再提出", "作品名", "コメント"];
 
 fn basic(kind: CardKind) -> &'static [&'static str] {
     match kind {

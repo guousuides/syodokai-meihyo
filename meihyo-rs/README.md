@@ -66,7 +66,7 @@ Mac では、その Mac でビルドしてから使います（下の「Mac で�
 | --- | --- | --- | --- |
 | **個人** | A4 縦に 2 人。学部学年・氏名（ふりがな）・作品情報・釈文・コメント | 学部, 学年, 氏名, ふりがな, 作品形式, … | `meihyo.py` |
 | **合作** | 個人と同じ形で、学部学年の代わりに団体名。ふりがなに（）を付けない | 団体名, 氏名, ふりがな, 作品形式, … | `galtusaku.py` |
-| **新入生** | A4 横に 3 人。個人情報（学部学年　姓名（ふりがな））・作品名・コメント | 学部, 学年, 姓, 名, ふりがな(姓), ふりがな(名), 作品名, コメント | [meihyo-for-freshman-generator](https://github.com/guousuides/meihyo-for-freshman-generator) の `newbie.py` |
+| **新入生** | A4 横に 3 人。個人情報（学部学年　名前（ふりがな））・作品名・コメント | タイムスタンプ, メールアドレス, Line名を教えてください！, 再提出, 学年, 学部, 名前, ふりがな, 作品名, コメント（以前の「姓」「名」の形式も読めます） | [meihyo-for-freshman-generator](https://github.com/guousuides/meihyo-for-freshman-generator) の `newbie.py` |
 
 ## 画面
 

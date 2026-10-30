@@ -49,7 +49,7 @@ pub const GROUP_COLUMNS: [&str; 14] = [
 ];
 
 /// 新入生の名票の Google フォームで使う列（旧 newbie.py）。
-pub const FRESHMAN_COLUMNS: [&str; 9] = ["タイムスタンプ", "学部", "学年", "姓", "名", "ふりがな(姓)", "ふりがな(名)", "作品名", "コメント"];
+pub const FRESHMAN_COLUMNS: [&str; 10] = ["タイムスタンプ", "メールアドレス", "Line名を教えてください！", "再提出", "学年", "学部", "名前", "ふりがな", "作品名", "コメント"];
 
 /// 名票の種類（画面の「作成モード」で切り替える）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -108,9 +108,9 @@ impl Sheet {
             .map(|h| h.trim().to_string())
             .collect();
 
-        // 氏名は「氏名」1 列か、新入生のフォームの「姓」「名」
-        if !headers.iter().any(|h| h == "氏名" || h == "姓") {
-            return Err("CSV に「氏名」（または「姓」）列がありません。Google フォームから書き出した CSV か確認してください。".into());
+        // 氏名は「氏名」1 列か、新入生のフォームの「名前」（以前の形式は「姓」「名」）
+        if !headers.iter().any(|h| h == "氏名" || h == "名前" || h == "姓") {
+            return Err("CSV に「氏名」（新入生は「名前」）列がありません。Google フォームから書き出した CSV か確認してください。".into());
         }
 
         let mut rows = Vec::new();
@@ -164,14 +164,46 @@ impl Sheet {
     /// 名票の種類を切り替える。使う列がなければ足す。入力済みの内容は消さない。
     pub fn set_kind(&mut self, kind: CardKind) {
         self.kind = kind;
+        if kind == CardKind::Freshman {
+            self.fill_freshman_name();
+        }
         let needed: &[&str] = match kind {
             CardKind::Personal => &["学部", "学年"],
             CardKind::Group => &["団体名"],
-            CardKind::Freshman => &["学部", "学年", "姓", "名", "ふりがな(姓)", "ふりがな(名)", "作品名", "コメント"],
+            CardKind::Freshman => &["学年", "学部", "名前", "ふりがな", "作品名", "コメント"],
         };
         for c in needed {
             self.ensure_column(c);
         }
+    }
+
+    /// 「名前」列がないシート（「姓」「名」や「氏名」の形式）から「名前」「ふりがな」を作る。元の列は残す。
+    fn fill_freshman_name(&mut self) {
+        if self.column("名前").is_some() {
+            return;
+        }
+        let split = self.column("姓").is_some() || self.column("名").is_some();
+        let names = if split { vec!["姓", "名"] } else { vec!["氏名"] };
+        let name = self.joined(&names);
+        let c = self.ensure_column("名前");
+        for (row, v) in self.rows.iter_mut().zip(name) {
+            row[c] = v;
+        }
+        if split {
+            let furigana = self.joined(&["ふりがな(姓)", "ふりがな(名)"]);
+            let c = self.ensure_column("ふりがな");
+            for (row, v) in self.rows.iter_mut().zip(furigana) {
+                if row[c].is_empty() {
+                    row[c] = v;
+                }
+            }
+        }
+    }
+
+    /// 各行の指定の列をつなげた文字列。
+    fn joined(&self, columns: &[&str]) -> Vec<String> {
+        let cols: Vec<usize> = columns.iter().filter_map(|c| self.column(c)).collect();
+        self.rows.iter().map(|row| cols.iter().map(|&c| row[c].as_str()).collect()).collect()
     }
 
     pub fn entry(&self, row: usize) -> Entry {
@@ -319,15 +351,8 @@ fn build_entry(row: &HashMap<&str, &str>, kind: CardKind) -> Entry {
 fn build_freshman(row: &HashMap<&str, &str>) -> Entry {
     // 半角の（）は全角に
     let get = |key: &str| row.get(key).map(|v| v.replace('(', "（").replace(')', "）")).unwrap_or_default();
-    let has = |key: &str| row.contains_key(key);
-    // 姓・名に分かれていればつなげる（なければ「氏名」「ふりがな」の 1 列）
-    let name = if has("姓") || has("名") { format!("{}{}", get("姓"), get("名")) } else { get("氏名") };
-    let furigana = if has("ふりがな(姓)") || has("ふりがな(名)") {
-        format!("{}{}", get("ふりがな(姓)"), get("ふりがな(名)"))
-    } else {
-        get("ふりがな")
-    };
-    let furigana = furigana.trim().to_string();
+    let name = get("名前");
+    let furigana = get("ふりがな").trim().to_string();
     let furigana = if furigana.is_empty() || (furigana.starts_with('（') && furigana.ends_with('）')) {
         furigana
     } else {
@@ -477,22 +502,22 @@ fn review_freshman(entry: &Entry) -> Vec<Issue> {
         issues.push(Issue { severity, column: column.to_string(), message });
     };
     if entry.name.trim().is_empty() {
-        push(Severity::Error, "姓", "氏名が空です。".into());
+        push(Severity::Error, "名前", "名前が空です。".into());
     }
     if entry.work_name.trim().is_empty() {
         push(Severity::Error, "作品名", "作品名が空です。".into());
     }
     let furi = entry.furigana.trim_start_matches('（').trim_end_matches('）');
     if furi.is_empty() {
-        push(Severity::Warning, "ふりがな(姓)", "ふりがなが空です。".into());
+        push(Severity::Warning, "ふりがな", "ふりがなが空です。".into());
     } else if let Some(c) = furi.chars().find(|c| !is_hiragana_like(*c)) {
-        push(Severity::Warning, "ふりがな(姓)", format!("ふりがなにひらがな以外の文字「{c}」があります。"));
+        push(Severity::Warning, "ふりがな", format!("ふりがなにひらがな以外の文字「{c}」があります。"));
     }
     // 1 列に収まる字数（旧版と同じく 20 字で折り返す）
     let personal = layout::freshman_personal(entry);
     let lines = layout::wrap_count(&personal, layout::FRESHMAN_MAX_CHARS) + 1;
     if lines > 1 {
-        push(Severity::Warning, "姓", "学部学年・氏名・ふりがなが 1 列に収まらず、2 列になります。".into());
+        push(Severity::Warning, "名前", "学部学年・氏名・ふりがなが 1 列に収まらず、2 列になります。".into());
     }
     let lines = layout::wrap_count(&entry.work_name, layout::FRESHMAN_MAX_CHARS) + 1;
     if lines > 1 {
@@ -502,7 +527,7 @@ fn review_freshman(entry: &Entry) -> Vec<Issue> {
     if lines > layout::FRESHMAN_COMMENT_MAX_LINES {
         push(Severity::Error, "コメント", format!("コメントが {lines} 行になり、枠（{} 行）からはみ出します。", layout::FRESHMAN_COMMENT_MAX_LINES));
     }
-    for (column, text) in [("姓", &personal), ("作品名", &entry.work_name), ("コメント", &entry.comment)] {
+    for (column, text) in [("名前", &personal), ("作品名", &entry.work_name), ("コメント", &entry.comment)] {
         let missing: String = text.chars().filter(|c| !c.is_whitespace() && !font::has_glyph(*c)).collect();
         if !missing.is_empty() {
             push(Severity::Error, column, format!("フォントにない文字があり、PDF で表示されません：{missing}（「フォント」画面で対応フォントを追加できます）"));
@@ -554,8 +579,8 @@ mod tests {
 
     #[test]
     fn freshman_row() {
-        let csv = "学部,学年,姓,名,ふりがな(姓),ふりがな(名),作品名,コメント
-文学部,一年,山田,太郎,やまだ,たろう,飛(とぶ),楽しかった
+        let csv = "タイムスタンプ,メールアドレス,Line名を教えてください！,再提出,学年,学部,名前,ふりがな,作品名,コメント
+2026/04/01,a@example.com,たろう,,一年,文学部,山田太郎,やまだたろう,飛(とぶ),楽しかった
 ";
         let mut sheet = Sheet::parse(csv.as_bytes()).unwrap();
         sheet.set_kind(CardKind::Freshman);
@@ -565,6 +590,18 @@ mod tests {
         assert_eq!(e.furigana, "（やまだたろう）");
         assert_eq!(e.work_name, "飛（とぶ）"); // 半角の（）は全角に
         assert!(review(&e).is_empty(), "{:?}", review(&e));
+    }
+
+    #[test]
+    fn freshman_old_columns() {
+        let csv = "学部,学年,姓,名,ふりがな(姓),ふりがな(名),作品名,コメント
+文学部,一年,山田,太郎,やまだ,たろう,飛,楽しかった
+";
+        let mut sheet = Sheet::parse(csv.as_bytes()).unwrap();
+        sheet.set_kind(CardKind::Freshman);
+        let e = sheet.entry(0);
+        assert_eq!(e.name, "山田太郎");
+        assert_eq!(e.furigana, "（やまだたろう）");
     }
 
     #[test]

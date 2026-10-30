@@ -38,15 +38,13 @@ fn items(region: Region, rinsho: bool, kind: CardKind) -> Vec<Item> {
     let col = |base: &str| work_column(base, rinsho);
     let group = kind == CardKind::Group;
     if kind == CardKind::Freshman {
-        // 新入生: 個人情報の列に「学部学年　姓名（ふりがな）」、作品名、コメント
+        // 新入生: 個人情報の列に「学部学年　名前（ふりがな）」、作品名、コメント
         return match region {
             Region::Name => vec![
                 item("学部", "学部", false),
                 item("学年", "学年", false),
-                item("姓", "姓", false),
-                item("名", "名", false),
-                item("ふりがな(姓)", "ふりがな（姓）", false),
-                item("ふりがな(名)", "ふりがな（名）", false),
+                item("名前", "名前", false),
+                item("ふりがな", "ふりがな", false),
             ],
             Region::WorkInfo => vec![item("作品名", "作品名", false)],
             Region::Comment => vec![item("コメント", "コメント", true)],
@@ -78,12 +76,11 @@ fn region_label(region: Region, kind: CardKind) -> &'static str {
 fn offsets(region: Region, entry: &Entry, values: &[String]) -> Vec<usize> {
     let len = |s: &str| s.chars().count();
     if entry.is_freshman() && region == Region::Name {
-        // 「学部学年　姓名（ふりがな姓ふりがな名）」
-        let (dept, year, sei, mei, fsei) = (len(&values[0]), len(&values[1]), len(&values[2]), len(&values[3]), len(&values[4]));
+        // 「学部学年　名前（ふりがな）」
+        let (dept, year, name) = (len(&values[0]), len(&values[1]), len(&values[2]));
         let name_start = dept + year + 1;
         let paren = usize::from(!entry.furigana.is_empty());
-        let furi = name_start + sei + mei + paren;
-        return vec![0, dept, name_start, name_start + sei, furi, furi + fsei];
+        return vec![0, dept, name_start, name_start + name + paren];
     }
     match region {
         // 「学部 学年」と空白 1 つで並ぶ
