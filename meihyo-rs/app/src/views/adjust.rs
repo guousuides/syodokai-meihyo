@@ -422,7 +422,8 @@ fn inspector(app: &mut App, ui: &mut egui::Ui) {
                 changed = true;
             }
             if ui.button(RichText::new("すべて既定値に").color(theme::ERR)).on_hover_text("元に戻せません。必要なら先に書き出してください").clicked() {
-                app.adj = Adjustments::default();
+                // テンプレートはこの画面の対象外なので残す
+                app.adj = Adjustments { template: app.adj.template, ..Adjustments::default() };
                 changed = true;
             }
         });

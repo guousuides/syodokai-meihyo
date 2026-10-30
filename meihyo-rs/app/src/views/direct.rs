@@ -6,7 +6,7 @@
 
 use eframe::egui::{self, Color32, CornerRadius, FontId, Key, Margin, Modifiers, RichText, Stroke};
 use egui::text::{CCursor, CCursorRange};
-use meihyo_core::{work_column, CardKind, Entry, Field, Op, Region};
+use meihyo_core::{Adjustments, work_column, CardKind, Entry, Field, Op, Region};
 
 use crate::app::App;
 use crate::render::View;
@@ -148,7 +148,7 @@ fn region_glyphs(ops: &[Op], region: Region, rect: [f32; 4]) -> Vec<(f32, f32, f
 }
 
 /// カーソルを置く場所（字のマスの上端の線、pt）: (左, 上, 幅)
-fn caret_at(glyphs: &[(f32, f32, f32)], g: usize, kind: CardKind, region: Region) -> (f32, f32, f32) {
+fn caret_at(glyphs: &[(f32, f32, f32)], g: usize, kind: CardKind, region: Region, adj: &Adjustments) -> (f32, f32, f32) {
     let (asc, _) = meihyo_core::em_box_ratio();
     if let Some(&(x, y, size)) = glyphs.get(g) {
         (x, y + asc * size, size)
@@ -156,7 +156,7 @@ fn caret_at(glyphs: &[(f32, f32, f32)], g: usize, kind: CardKind, region: Region
         // 最後の字の次のマス
         (x, y - size + asc * size, size)
     } else {
-        let (x, y, size) = meihyo_core::region_start(kind, region);
+        let (x, y, size) = meihyo_core::region_start(kind, region, adj);
         (x, y + asc * size, size)
     }
 }
@@ -184,7 +184,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let Some(view) = out.view else { return };
     let painter = ui.painter_at(out.clip);
 
-    let regions: Vec<(Region, [f32; 4], egui::Rect)> = meihyo_core::regions(kind)
+    let regions: Vec<(Region, [f32; 4], egui::Rect)> = meihyo_core::regions(kind, &app.adj)
         .into_iter()
         .map(|(r, b)| (r, b, egui::Rect::from_two_pos(view.to_screen(b[0], b[3]), view.to_screen(b[2], b[1]))))
         .collect();
@@ -309,7 +309,7 @@ fn edit_in_place(app: &mut App, ui: &mut egui::Ui, entry: &Entry, ops: &[Op], re
     let offs = offsets(region, entry, &values);
     let glyphs = region_glyphs(ops, region, bounds);
     let g = offs[k] + glyphs_before(&values[k], char_pos);
-    let (cx, cy, size) = caret_at(&glyphs, g, kind, region);
+    let (cx, cy, size) = caret_at(&glyphs, g, kind, region, &app.adj);
     let a = view.to_screen(cx - 1.0, cy);
     let b = view.to_screen(cx + size + 1.0, cy);
 

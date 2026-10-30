@@ -7,6 +7,7 @@ pub mod overview;
 pub mod print;
 pub mod review;
 pub mod table;
+pub mod template;
 
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2};
 use meihyo_core::{Entry, Issue, Severity, HALF_WIDTH, PAGE_HEIGHT};

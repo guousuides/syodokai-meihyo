@@ -4,7 +4,7 @@
 //! 文字ごとの位置調整は `adjust::Adjustments` から読む。枠や欄の配置を直したいときは
 //! このファイルの `draw_card` を書き換える。
 
-use crate::adjust::{Adj, Adjustments, Field};
+use crate::adjust::{Adj, Adjustments, Field, LineStyle, Template};
 use crate::data::{CardKind, Entry};
 use crate::font;
 
@@ -21,19 +21,46 @@ pub const PAGE_WIDTH: f32 = 595.2756;
 pub const PAGE_HEIGHT: f32 = 841.8898;
 pub const HALF_WIDTH: f32 = PAGE_WIDTH / 2.0;
 
-const CARD_WIDTH: f32 = 260.0;
-const TOP_HEIGHT: f32 = 580.0;
-const BOTTOM_HEIGHT: f32 = 190.0;
-/// 横方向: 各半分の中央に枠を置く。
-const MARGIN: f32 = (HALF_WIDTH - CARD_WIDTH) / 2.0;
-pub const OFFSET_LEFT: f32 = MARGIN - 20.0;
-pub const OFFSET_RIGHT: f32 = HALF_WIDTH + MARGIN - 20.0;
-/// 縦方向: 余白を 1:2:1 にする。
-const MARGIN_Y_UNIT: f32 = (PAGE_HEIGHT - TOP_HEIGHT - BOTTOM_HEIGHT) / 4.0;
-const BOTTOM_Y: f32 = MARGIN_Y_UNIT;
-const TOP_Y: f32 = BOTTOM_Y + BOTTOM_HEIGHT + MARGIN_Y_UNIT * 2.0;
-const DY_BOTTOM: f32 = BOTTOM_Y - 20.0;
-const DY_TOP: f32 = TOP_Y - 230.0;
+/// 個人・合作の枠の配置（テンプレートから計算する）。
+/// 欄の線と文字は枠の右上を基準に置くので、枠を広げると左のコメント欄が広がる。
+struct Frame {
+    /// 右端が x = 280 + ox になる横のずれ（左の名票）
+    ox: f32,
+    /// 枠の左端（ox からの距離）
+    left: f32,
+    bottom_y: f32,
+    bottom_top: f32,
+    top_y: f32,
+    top_edge: f32,
+    margin_y: f32,
+}
+
+impl Frame {
+    fn new(t: &Template) -> Self {
+        // 横方向: 各半分の中央に枠を置く
+        let margin = (HALF_WIDTH - t.card_width) / 2.0;
+        // 縦方向: 余白を 1:2:1 にする
+        let margin_y = (PAGE_HEIGHT - t.top_height - t.bottom_height) / 4.0;
+        let bottom_top = margin_y + t.bottom_height;
+        let top_y = bottom_top + margin_y * 2.0;
+        Frame { ox: margin + t.card_width - 280.0, left: 280.0 - t.card_width, bottom_y: margin_y, bottom_top, top_y, top_edge: top_y + t.top_height, margin_y }
+    }
+
+    /// 旧版の上段の座標（枠の上端 = 810）を実際の座標に。
+    fn top(&self, y: f32) -> f32 {
+        self.top_edge + y - 810.0
+    }
+
+    /// 旧版の下段の座標（枠の上端 = 210）を実際の座標に。
+    fn bottom(&self, y: f32) -> f32 {
+        self.bottom_top + y - 210.0
+    }
+
+    /// 上段の、学部学年と氏名を分ける線の高さ。
+    fn mid(&self) -> f32 {
+        self.top_edge - 290.0
+    }
+}
 
 /// 行頭に来てはいけない文字（ぶら下げ対象）。
 const LEADING_PROHIBITED: &[char] = &['。', '、', '」', '』', ')', '）', ']', '}'];
@@ -193,11 +220,20 @@ impl Painter<'_> {
         self.ops.push(Op::Line { x1, y1, x2, y2, width, gray, dash });
     }
 
+    fn styled_line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, style: LineStyle) {
+        self.line(x1, y1, x2, y2, style.width, style.gray, Some(style.dash));
+    }
+
+    fn solid_line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32) {
+        let frame = self.adj.template.frame;
+        self.line(x1, y1, x2, y2, frame.width, frame.gray, None);
+    }
+
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32) {
-        self.line(x, y, x + w, y, 1.0, 0.0, None);
-        self.line(x + w, y, x + w, y + h, 1.0, 0.0, None);
-        self.line(x + w, y + h, x, y + h, 1.0, 0.0, None);
-        self.line(x, y + h, x, y, 1.0, 0.0, None);
+        self.solid_line(x, y, x + w, y);
+        self.solid_line(x + w, y, x + w, y + h);
+        self.solid_line(x + w, y + h, x, y + h);
+        self.solid_line(x, y + h, x, y);
     }
 }
 
@@ -271,46 +307,42 @@ pub const COMMENT_MAX_LINES: usize = COMMENT_X.len();
 // 名票 1 枚
 // ==========================================
 
-fn top(y: f32) -> f32 {
-    y + DY_TOP
-}
-fn bottom(y: f32) -> f32 {
-    y + DY_BOTTOM
-}
-
 /// 欄の高さの目安（はみ出し判定用・pt）。
 pub const DEPARTMENT_YEAR_SPACE: f32 = 260.0;
 pub const NAME_SPACE: f32 = 265.0;
 pub const WORK_INFO_SPACE: f32 = 550.0;
 
 fn draw_card(p: &mut Painter, e: &Entry, ox: f32) {
+    let t = p.adj.template;
+    let f = Frame::new(&t);
+    let left = f.left + ox;
     // 枠線
-    p.rect(20.0 + ox, BOTTOM_Y, CARD_WIDTH, BOTTOM_HEIGHT);
-    p.rect(20.0 + ox, TOP_Y, CARD_WIDTH, TOP_HEIGHT);
+    p.rect(left, f.bottom_y, t.card_width, t.bottom_height);
+    p.rect(left, f.top_y, t.card_width, t.top_height);
     for x in [120.0, 192.0, 236.0] {
-        p.line(x + ox, TOP_Y, x + ox, TOP_Y + TOP_HEIGHT, 1.0, 0.0, None);
+        p.solid_line(x + ox, f.top_y, x + ox, f.top_edge);
     }
-    p.line(236.0 + ox, TOP_Y + 290.0, 280.0 + ox, TOP_Y + 290.0, 1.0, 0.0, None);
+    p.solid_line(236.0 + ox, f.mid(), 280.0 + ox, f.mid());
 
     // 創作は下段を使わないので、切り取り用の点線を引く
     if !e.work_type.contains('臨') {
-        let dash_y = BOTTOM_Y + BOTTOM_HEIGHT + MARGIN_Y_UNIT;
-        let start = 20.0 + ox - MARGIN;
-        p.line(start, dash_y, start + HALF_WIDTH, dash_y, 0.3, 0.0, Some((1.0, 5.0)));
+        let dash_y = f.bottom_top + f.margin_y + t.work_cut_offset;
+        let start = left - (HALF_WIDTH - t.card_width) / 2.0;
+        p.styled_line(start, dash_y, start + HALF_WIDTH, dash_y, t.work_cut);
     }
 
-    p.vertical(&e.department_year, 250.0 + ox, top(780.0), BIG_SIZE, Field::DepartmentYear);
-    p.name(&e.name, &e.furigana, 250.0 + ox, top(495.0));
-    p.vertical(&e.work_info, 206.0 + ox, top(780.0), BIG_SIZE, Field::WorkInfo);
+    p.vertical(&e.department_year, 250.0 + ox, f.top(780.0), BIG_SIZE, Field::DepartmentYear);
+    p.name(&e.name, &e.furigana, 250.0 + ox, f.top(495.0));
+    p.vertical(&e.work_info, 206.0 + ox, f.top(780.0), BIG_SIZE, Field::WorkInfo);
 
     let x = pick_x(&SHAKUBUN_X, &e.shakubun) + ox;
-    p.vertical_wrap(&e.shakubun, x, top(786.0), BODY_SIZE, BODY_MAX_CHARS, BODY_LINE_SPACING);
+    p.vertical_wrap(&e.shakubun, x, f.top(786.0), BODY_SIZE, BODY_MAX_CHARS, BODY_LINE_SPACING);
     let x = pick_x(&COMMENT_X, &e.comment) + ox;
-    p.vertical_wrap(&e.comment, x, top(786.0), BODY_SIZE, BODY_MAX_CHARS, BODY_LINE_SPACING);
+    p.vertical_wrap(&e.comment, x, f.top(786.0), BODY_SIZE, BODY_MAX_CHARS, BODY_LINE_SPACING);
 
     // 下段（臨書の解説欄）
-    p.horizontal_wrap(&e.rinsho_kaisetsu, 25.0 + ox, bottom(170.0), 10.0, 25, false);
-    p.horizontal_wrap(&e.work_info_exp, 150.0 + ox, bottom(190.0), 14.0, 25, true);
+    p.horizontal_wrap(&e.rinsho_kaisetsu, left + 5.0, f.bottom(170.0), 10.0, 25, false);
+    p.horizontal_wrap(&e.work_info_exp, left + 130.0, f.bottom(190.0), 14.0, 25, true);
 }
 
 // ==========================================
@@ -321,11 +353,24 @@ fn draw_card(p: &mut Painter, e: &Entry, ox: f32) {
 pub const LANDSCAPE_WIDTH: f32 = PAGE_HEIGHT;
 pub const LANDSCAPE_HEIGHT: f32 = PAGE_WIDTH;
 const F_SECTION_W: f32 = LANDSCAPE_WIDTH / 3.0;
-const F_RECT_W: f32 = 235.32;
-const F_RECT_H: f32 = 511.5;
-const F_OFFSET_X: f32 = (F_SECTION_W - F_RECT_W) / 2.0;
-const F_START_Y: f32 = (LANDSCAPE_HEIGHT - F_RECT_H) / 2.0;
-const F_TOP: f32 = F_START_Y + F_RECT_H;
+/// 既定の枠の幅。各列はこの幅のときの左端からの距離で書いてある。
+const F_BASE_W: f32 = 235.32;
+
+/// 新入生の枠の左端（1 枚分の範囲の中央に置く）。
+fn f_offset_x(t: &Template) -> f32 {
+    (F_SECTION_W - t.freshman_width) / 2.0
+}
+
+/// 新入生の枠の (下端, 上端)。
+fn f_y(t: &Template) -> (f32, f32) {
+    let y = (LANDSCAPE_HEIGHT - t.freshman_height) / 2.0;
+    (y, y + t.freshman_height)
+}
+
+/// 枠の右端を基準にした、列の x（枠を広げると左のコメント欄が広がる）。
+fn f_column(t: &Template, rect_x: f32, x: f32) -> f32 {
+    rect_x + t.freshman_width - F_BASE_W + x
+}
 /// 個人情報・作品名が 1 列に入る字数
 pub const FRESHMAN_MAX_CHARS: usize = 20;
 pub const FRESHMAN_COMMENT_MAX_CHARS: usize = 45;
@@ -338,10 +383,12 @@ pub fn freshman_personal(e: &Entry) -> String {
 }
 
 fn draw_freshman(p: &mut Painter, e: &Entry, rect_x: f32) {
-    p.rect(rect_x, F_START_Y, F_RECT_W, F_RECT_H);
-    p.freshman_text(&freshman_personal(e), rect_x + 190.0, F_TOP - 30.0, 14.0, 10.0, 1.0, FRESHMAN_MAX_CHARS, 25.0, true);
-    p.freshman_text(&e.work_name, rect_x + 142.5, F_TOP - 60.0, 14.0, 14.0, 1.0, FRESHMAN_MAX_CHARS, 25.0, false);
-    p.freshman_text(&e.comment, rect_x + 90.0, F_TOP - 20.0, 10.0, 10.0, 1.1, FRESHMAN_COMMENT_MAX_CHARS, 15.0, false);
+    let t = p.adj.template;
+    let (start_y, top) = f_y(&t);
+    p.rect(rect_x, start_y, t.freshman_width, t.freshman_height);
+    p.freshman_text(&freshman_personal(e), f_column(&t, rect_x, 190.0), top - 30.0, 14.0, 10.0, 1.0, FRESHMAN_MAX_CHARS, 25.0, true);
+    p.freshman_text(&e.work_name, f_column(&t, rect_x, 142.5), top - 60.0, 14.0, 14.0, 1.0, FRESHMAN_MAX_CHARS, 25.0, false);
+    p.freshman_text(&e.comment, f_column(&t, rect_x, 90.0), top - 20.0, 10.0, 10.0, 1.1, FRESHMAN_COMMENT_MAX_CHARS, 15.0, false);
 }
 
 /// 名票 1 枚を描く範囲の大きさ（pt）。個人・合作は A4 縦の半分、新入生は A4 横の 3 分の 1。
@@ -365,12 +412,12 @@ pub fn print_page(entries: &[Entry], adj: &Adjustments) -> (Vec<Op>, f32, f32) {
     }
     let mut p = Painter { ops: Vec::new(), adj };
     for (i, e) in entries.iter().take(3).enumerate() {
-        draw_freshman(&mut p, e, F_SECTION_W * i as f32 + F_OFFSET_X);
+        draw_freshman(&mut p, e, F_SECTION_W * i as f32 + f_offset_x(&adj.template));
     }
     // 切り取り用の区切り線
     for j in 0..entries.len().min(3).saturating_sub(1) {
-        let x = F_SECTION_W * (j + 1) as f32;
-        p.line(x, 0.0, x, LANDSCAPE_HEIGHT, 0.5, 0.5, Some((2.0, 4.0)));
+        let x = F_SECTION_W * (j + 1) as f32 + adj.template.cut_offset;
+        p.styled_line(x, 0.0, x, LANDSCAPE_HEIGHT, adj.template.cut);
     }
     (p.ops, LANDSCAPE_WIDTH, LANDSCAPE_HEIGHT)
 }
@@ -381,7 +428,7 @@ pub fn individual_page(e: &Entry, adj: &Adjustments) -> (Vec<Op>, f32, f32) {
         return (page(e, None, false, adj), PAGE_WIDTH, PAGE_HEIGHT);
     }
     let mut p = Painter { ops: Vec::new(), adj };
-    draw_freshman(&mut p, e, (LANDSCAPE_WIDTH - F_RECT_W) / 2.0);
+    draw_freshman(&mut p, e, (LANDSCAPE_WIDTH - adj.template.freshman_width) / 2.0);
     (p.ops, LANDSCAPE_WIDTH, LANDSCAPE_HEIGHT)
 }
 
@@ -420,45 +467,52 @@ impl Region {
 }
 
 /// 1 人分の名票（`page(entry, None, ..)` で描く左側）の各欄の範囲。(欄, [左, 下, 右, 上]) pt。
-pub fn regions(kind: CardKind) -> Vec<(Region, [f32; 4])> {
+pub fn regions(kind: CardKind, adj: &Adjustments) -> Vec<(Region, [f32; 4])> {
+    let t = &adj.template;
     if kind == CardKind::Freshman {
-        let x = F_OFFSET_X;
+        let x = f_offset_x(t);
+        let (start_y, top) = f_y(t);
+        let (work, name) = (f_column(t, x, 120.0), f_column(t, x, 170.0));
         return vec![
-            (Region::Name, [x + 170.0, F_START_Y, x + F_RECT_W, F_TOP]),
-            (Region::WorkInfo, [x + 120.0, F_START_Y, x + 170.0, F_TOP]),
-            (Region::Comment, [x, F_START_Y, x + 120.0, F_TOP]),
+            (Region::Name, [name, start_y, x + t.freshman_width, top]),
+            (Region::WorkInfo, [work, start_y, name, top]),
+            (Region::Comment, [x, start_y, work, top]),
         ];
     }
-    let ox = OFFSET_LEFT;
-    let (top, mid, bottom_top) = (TOP_Y + TOP_HEIGHT, TOP_Y + 290.0, BOTTOM_Y + BOTTOM_HEIGHT);
+    let f = Frame::new(t);
+    let ox = f.ox;
+    let (top, mid) = (f.top_edge, f.mid());
     vec![
         (Region::DepartmentYear, [236.0 + ox, mid, 280.0 + ox, top]),
-        (Region::Name, [236.0 + ox, TOP_Y, 280.0 + ox, mid]),
-        (Region::WorkInfo, [192.0 + ox, TOP_Y, 236.0 + ox, top]),
-        (Region::Shakubun, [120.0 + ox, TOP_Y, 192.0 + ox, top]),
-        (Region::Comment, [20.0 + ox, TOP_Y, 120.0 + ox, top]),
-        (Region::Bottom, [20.0 + ox, BOTTOM_Y, 280.0 + ox, bottom_top]),
+        (Region::Name, [236.0 + ox, f.top_y, 280.0 + ox, mid]),
+        (Region::WorkInfo, [192.0 + ox, f.top_y, 236.0 + ox, top]),
+        (Region::Shakubun, [120.0 + ox, f.top_y, 192.0 + ox, top]),
+        (Region::Comment, [f.left + ox, f.top_y, 120.0 + ox, top]),
+        (Region::Bottom, [f.left + ox, f.bottom_y, 280.0 + ox, f.bottom_top]),
     ]
 }
 
 /// 欄の 1 文字目のマス（左下・ベースライン）と文字サイズ。空の欄にカーソルを出すのに使う。
-pub fn region_start(kind: CardKind, region: Region) -> (f32, f32, f32) {
+pub fn region_start(kind: CardKind, region: Region, adj: &Adjustments) -> (f32, f32, f32) {
+    let t = &adj.template;
     if kind == CardKind::Freshman {
-        let x = F_OFFSET_X;
+        let x = f_offset_x(t);
+        let (_, top) = f_y(t);
         return match region {
-            Region::WorkInfo => (x + 142.5, F_TOP - 60.0, 14.0),
-            Region::Comment => (x + 90.0, F_TOP - 20.0, 10.0),
-            _ => (x + 190.0, F_TOP - 30.0, 14.0),
+            Region::WorkInfo => (f_column(t, x, 142.5), top - 60.0, 14.0),
+            Region::Comment => (f_column(t, x, 90.0), top - 20.0, 10.0),
+            _ => (f_column(t, x, 190.0), top - 30.0, 14.0),
         };
     }
-    let ox = OFFSET_LEFT;
+    let f = Frame::new(t);
+    let ox = f.ox;
     match region {
-        Region::DepartmentYear => (250.0 + ox, top(780.0), BIG_SIZE),
-        Region::Name => (250.0 + ox, top(495.0), BIG_SIZE),
-        Region::WorkInfo => (206.0 + ox, top(780.0), BIG_SIZE),
-        Region::Shakubun => (SHAKUBUN_X[0] + ox, top(786.0), BODY_SIZE),
-        Region::Comment => (COMMENT_X[0] + ox, top(786.0), BODY_SIZE),
-        Region::Bottom => (150.0 + ox, bottom(190.0), 14.0),
+        Region::DepartmentYear => (250.0 + ox, f.top(780.0), BIG_SIZE),
+        Region::Name => (250.0 + ox, f.top(495.0), BIG_SIZE),
+        Region::WorkInfo => (206.0 + ox, f.top(780.0), BIG_SIZE),
+        Region::Shakubun => (SHAKUBUN_X[0] + ox, f.top(786.0), BODY_SIZE),
+        Region::Comment => (COMMENT_X[0] + ox, f.top(786.0), BODY_SIZE),
+        Region::Bottom => (f.left + ox + 130.0, f.bottom(190.0), 14.0),
     }
 }
 
@@ -467,15 +521,17 @@ pub fn region_start(kind: CardKind, region: Region) -> (f32, f32, f32) {
 pub fn page(left: &Entry, right: Option<&Entry>, with_center_line: bool, adj: &Adjustments) -> Vec<Op> {
     let mut p = Painter { ops: Vec::new(), adj };
     if left.is_freshman() {
-        draw_freshman(&mut p, left, F_OFFSET_X);
+        draw_freshman(&mut p, left, f_offset_x(&adj.template));
         return p.ops;
     }
-    draw_card(&mut p, left, OFFSET_LEFT);
+    let ox = Frame::new(&adj.template).ox;
+    draw_card(&mut p, left, ox);
     if let Some(r) = right {
-        draw_card(&mut p, r, OFFSET_RIGHT);
+        draw_card(&mut p, r, ox + HALF_WIDTH);
     }
     if with_center_line {
-        p.line(HALF_WIDTH, 0.0, HALF_WIDTH, PAGE_HEIGHT, 0.5, 0.5, Some((2.0, 4.0)));
+        let x = HALF_WIDTH + adj.template.cut_offset;
+        p.styled_line(x, 0.0, x, PAGE_HEIGHT, adj.template.cut);
     }
     p.ops
 }

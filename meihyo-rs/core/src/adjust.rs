@@ -50,11 +50,65 @@ pub struct Adj {
     pub angle: Option<f32>,
 }
 
+/// 線の見た目。`gray` は 0（黒）〜 1（白）、`dash` は線と間隔の長さ（pt）。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LineStyle {
+    pub width: f32,
+    pub gray: f32,
+    pub dash: (f32, f32),
+}
+
+/// 名票のテンプレート（枠の大きさ・線の見た目・切り取り線の位置）。単位 pt。既定値は旧版の値。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Template {
+    /// 個人・合作の枠の幅
+    pub card_width: f32,
+    /// 個人・合作の上段の枠の高さ
+    pub top_height: f32,
+    /// 個人・合作の下段の枠の高さ
+    pub bottom_height: f32,
+    /// 新入生の枠の幅
+    pub freshman_width: f32,
+    /// 新入生の枠の高さ
+    pub freshman_height: f32,
+    /// 枠線（`dash` は使わない）
+    pub frame: LineStyle,
+    /// 縦の切り取り線（人と人の間）
+    pub cut: LineStyle,
+    /// 縦の切り取り線を既定の位置から右へずらす量
+    pub cut_offset: f32,
+    /// 創作の名票の横の切り取り線
+    pub work_cut: LineStyle,
+    /// 横の切り取り線を既定の位置から上へずらす量
+    pub work_cut_offset: f32,
+}
+
+impl Default for Template {
+    fn default() -> Self {
+        Template {
+            card_width: 260.0,
+            top_height: 580.0,
+            bottom_height: 190.0,
+            freshman_width: 235.32,
+            freshman_height: 511.5,
+            frame: LineStyle { width: 1.0, gray: 0.0, dash: (0.0, 0.0) },
+            cut: LineStyle { width: 0.5, gray: 0.5, dash: (2.0, 4.0) },
+            cut_offset: 0.0,
+            work_cut: LineStyle { width: 0.3, gray: 0.0, dash: (1.0, 5.0) },
+            work_cut_offset: 0.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Adjustments {
     /// 縦書き時に 90° 回して描く文字（全欄共通）。
     pub rotated: String,
     pub tables: BTreeMap<Field, BTreeMap<char, Adj>>,
+    /// 以前の設定ファイルにはないので、なければ既定値
+    #[serde(default)]
+    pub template: Template,
 }
 
 impl Adjustments {
@@ -179,6 +233,7 @@ impl Default for Adjustments {
         ]);
         let rotated = format!("()（）[]{{}}「」『』ー-→←↑↓＜＞〈〉～!:{LATIN}{FW_LATIN}");
         Adjustments {
+            template: Template::default(),
             rotated,
             tables: BTreeMap::from([
                 (Field::DepartmentYear, department_year),

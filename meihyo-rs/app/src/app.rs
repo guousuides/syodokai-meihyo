@@ -18,6 +18,7 @@ pub enum Mode {
     Review,
     Table,
     Adjust,
+    Template,
     Fonts,
 }
 
@@ -518,7 +519,7 @@ impl App {
                             (Mode::Table, "表で編集", None),
                         ],
                     ),
-                    ("設定", vec![(Mode::Adjust, "文字の位置調整", None), (Mode::Fonts, "フォント", None)]),
+                    ("設定", vec![(Mode::Adjust, "文字の位置調整", None), (Mode::Template, "テンプレート", None), (Mode::Fonts, "フォント", None)]),
                 ];
                 for (title, items) in groups {
                     ui.add_space(4.0);
@@ -698,6 +699,8 @@ impl eframe::App for App {
                     views::adjust::show(self, ui);
                 } else if self.mode == Mode::Direct {
                     views::direct::show(self, ui);
+                } else if self.mode == Mode::Template {
+                    views::template::show(self, ui);
                 } else if self.mode == Mode::Fonts {
                     views::fonts::show(self, ui);
                 } else if self.doc.is_none() {
@@ -708,7 +711,7 @@ impl eframe::App for App {
                         Mode::Review => views::review::show(self, ui),
                         Mode::Table => views::table::show(self, ui),
                         Mode::Print => views::print::show(self, ui),
-                        Mode::Adjust | Mode::Fonts | Mode::Direct => unreachable!(),
+                        Mode::Adjust | Mode::Template | Mode::Fonts | Mode::Direct => unreachable!(),
                     }
                 }
             });
