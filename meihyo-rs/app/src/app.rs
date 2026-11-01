@@ -180,6 +180,11 @@ pub struct App {
 impl App {
     pub fn new(ctx: &egui::Context) -> Self {
         let config_dir = directories::ProjectDirs::from("jp", "syodokai", "meihyo").map(|d| d.config_dir().to_path_buf());
+        Self::with_config(ctx, config_dir)
+    }
+
+    /// `config_dir` が None なら設定を読み書きしない（テスト用）。
+    pub fn with_config(ctx: &egui::Context, config_dir: Option<PathBuf>) -> Self {
         let adj_path = config_dir.as_ref().map(|d| d.join("adjustments.json"));
         let mut status = None;
         theme::install(ctx);
@@ -807,6 +812,12 @@ fn shortcut(ctx: &egui::Context, key: egui::Key, shift: bool) -> bool {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl App {
+    pub(crate) fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.shortcuts(&ctx);
         // テンプレートが変わったら、はみ出しのチェックをやり直す
@@ -856,6 +867,7 @@ impl eframe::App for App {
 /// サイドナビの 1 項目。選択中は青い地色と青文字、右端に件数（あれば）。
 fn nav_item(ui: &mut egui::Ui, selected: bool, label: &str, badge: Option<(String, Color32)>) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), theme::ROW_HEIGHT - 4.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let painter = ui.painter();
     let radius = CornerRadius::same(theme::RADIUS);
     if selected {

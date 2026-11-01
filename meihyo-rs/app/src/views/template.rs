@@ -112,6 +112,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut changed = false;
     let mut t = app.adj.template;
 
+    // スライダーの線が背景に溶けないように
+    ui.visuals_mut().widgets.inactive.bg_fill = theme::LINE;
+    ui.spacing_mut().slider_width = 150.0;
     egui::Panel::left("template_controls")
         .exact_size(440.0)
         .frame(egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 16, top: 0, bottom: 0 }))

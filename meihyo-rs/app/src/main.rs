@@ -5,6 +5,8 @@ mod app;
 mod fonts;
 mod render;
 mod theme;
+#[cfg(test)]
+mod ui_tests;
 mod views;
 
 fn main() -> eframe::Result {

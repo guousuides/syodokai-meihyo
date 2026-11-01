@@ -207,8 +207,8 @@ pub fn zoom_preview(ui: &mut egui::Ui, id_salt: &str, ops: &[Op], page: egui::Ve
         if fullscreen_button && ui.button("全画面").on_hover_text("画面いっぱいに表示").clicked() {
             out.fullscreen = true;
         }
-        ui.label(RichText::new("ホイールで拡大・ドラッグで移動").size(12.0).color(if dark { Color32::from_gray(160) } else { theme::MUTED }));
     });
+    ui.label(RichText::new("ホイールで拡大・ドラッグで移動").size(12.0).color(if dark { Color32::from_gray(160) } else { theme::MUTED }));
 
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, ui.available_height()), Sense::click_and_drag());
     let fit = (rect.width() / page.x).min(rect.height() / page.y) * 0.96;

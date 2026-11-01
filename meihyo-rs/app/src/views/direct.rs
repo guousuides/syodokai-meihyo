@@ -178,8 +178,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let (w, h) = meihyo_core::card_size(kind);
     // 字が読める大きさで、名票の上の方から始める（名票の種類ごとに拡大率を覚える）
     let zoom_id = format!("direct_{kind:?}");
-    let pan = if kind == CardKind::Freshman { 250.0 } else { 600.0 };
-    render::initial_zoom(ui, &zoom_id, 2.2, egui::vec2(0.0, pan));
+    const ZOOM: f32 = 2.2;
+    let area = ui.available_size() - egui::vec2(0.0, 38.0); // 拡大ボタンの行を除いた表示範囲
+    let fit = (area.x / w).min(area.y / h) * 0.96;
+    let pan = (h * fit * ZOOM - area.y) / 2.0 + 8.0;
+    render::initial_zoom(ui, &zoom_id, ZOOM, egui::vec2(0.0, pan));
     let out = render::zoom_preview(ui, &zoom_id, &ops, egui::vec2(w, h), false, false, false);
     let Some(view) = out.view else { return };
     let painter = ui.painter_at(out.clip);
@@ -447,7 +450,7 @@ fn toolbar(app: &mut App, ui: &mut egui::Ui, n: usize) {
         });
     });
     // 操作の案内は別の行に（ボタンと重ならないように）
-    ui.label(RichText::new("名票の文字を押して入力・Enter／Tab で次へ・Esc で終了。個人／合作は左のメニューで切り替えます").size(12.5).color(theme::MUTED));
+    ui.label(RichText::new("名票の文字を押して入力・Enter／Tab で次へ・Esc で終了。作成モードは左のメニューで切り替えます").size(12.5).color(theme::MUTED));
 }
 
 /// 白紙の名票を 1 枚足して、最初の欄から入力を始める。

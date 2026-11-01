@@ -221,11 +221,11 @@ pub fn big_button(title: &str, detail: &str) -> egui::Button<'static> {
 /// `filled` なら塗りつぶし（要修正など、強く目立たせたいとき）。
 pub fn tag(ui: &mut egui::Ui, text: &str, color: Color32, filled: bool) {
     let (fill, fg) = if filled { (color, rgb(0x14, 0x14, 0x14)) } else { (tint(color), color) };
-    egui::Frame::new()
-        .fill(fill)
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(6, 1))
-        .show(ui, |ui| ui.label(RichText::new(text).size(12.0).strong().color(fg)));
+    // 親の高さに引き伸ばされないよう、文字の大きさで描く
+    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(12.0), fg);
+    let (rect, _) = ui.allocate_exact_size(galley.size() + egui::vec2(12.0, 4.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+    ui.painter().galley(rect.min + egui::vec2(6.0, 2.0), galley, fg);
 }
 
 /// カードの見出し（タイトル＋補足＋区切り線）。
