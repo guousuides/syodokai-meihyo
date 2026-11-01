@@ -55,13 +55,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 for p in row * columns..((row + 1) * columns).min(pages) {
                     let first = p * per_page;
                     let range = first..(first + per_page).min(n);
-                    let (ops, w, h) = meihyo_core::print_page(&doc.entries[range.clone()], &app.adj);
                     let caption = 26.0;
+                    let (card_w, h) = meihyo_core::card_size(kind);
+                    let w = card_w * per_page as f32;
                     let scale = cell_w / w;
                     let (rect, response) = ui.allocate_exact_size(egui::vec2(cell_w, h * scale + caption), Sense::click());
                     if !ui.is_rect_visible(rect) {
                         continue;
                     }
+                    // 見えているページだけ描画命令を作る（人数が多くても重くならないように）
+                    let (ops, _, _) = meihyo_core::print_page(&doc.entries[range.clone()], &app.adj);
                     let painter = ui.painter_at(rect);
                     // 見出し：ページ番号と名前
                     let names = doc.entries[range.clone()].iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join("・");
@@ -76,7 +79,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     painter.rect_filled(paper, 2.0, Color32::WHITE);
                     render::paint_ops(&painter, &View { rect: paper, left: 0.0, top: h, scale }, &ops, &Style::default());
                     // 要確認の人の名票をオレンジで囲む
-                    let card_w = w / per_page as f32;
                     for (k, i) in range.clone().enumerate() {
                         if !doc.issues[i].is_empty() {
                             // 個人・合作・新入生とも左から順に並ぶ

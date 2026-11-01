@@ -299,18 +299,43 @@ fn pick_x(options: &[f32], text: &str) -> f32 {
     options[n.min(options.len() - 1)]
 }
 
-/// 釈文・コメントが入りきる行数。
+/// 釈文が入りきる行数。
 pub const SHAKUBUN_MAX_LINES: usize = SHAKUBUN_X.len();
-pub const COMMENT_MAX_LINES: usize = COMMENT_X.len();
 
 // ==========================================
 // 名票 1 枚
 // ==========================================
 
-/// 欄の高さの目安（はみ出し判定用・pt）。
+/// 欄の高さの目安（はみ出し判定用・pt）。枠の上端からの距離は旧版の座標のまま。
 pub const DEPARTMENT_YEAR_SPACE: f32 = 260.0;
-pub const NAME_SPACE: f32 = 265.0;
-pub const WORK_INFO_SPACE: f32 = 550.0;
+pub fn name_space(t: &Template) -> f32 {
+    t.top_height - 315.0
+}
+pub fn work_info_space(t: &Template) -> f32 {
+    t.top_height - 30.0
+}
+
+/// 釈文・コメントの 1 行に、枠の高さの中で入る字数。
+pub fn body_chars_fit(t: &Template) -> usize {
+    (((t.top_height - 24.0) / BODY_SIZE) as usize).max(1)
+}
+
+/// コメントの最後の行が、枠の左端の内側に収まるか。
+pub fn comment_fits(text: &str, t: &Template) -> bool {
+    let n = wrap_count(text, BODY_MAX_CHARS);
+    let start = COMMENT_X[n.min(COMMENT_X.len() - 1)];
+    n < COMMENT_X.len() && start - n as f32 * BODY_LINE_SPACING >= Frame::new(t).left
+}
+
+/// 新入生の 1 列に、枠の高さの中で入る字数。`top` は枠の上端から書き始めまでの距離、`pitch` は 1 字の高さ。
+pub fn freshman_chars_fit(t: &Template, top: f32, pitch: f32) -> usize {
+    (((t.freshman_height - top) / pitch) as usize).max(1)
+}
+
+/// 新入生のコメントが入る行数（既定の枠で 7 行）。
+pub fn freshman_comment_lines(t: &Template) -> usize {
+    ((f_column(t, 0.0, 90.0) / 15.0).max(0.0) as usize) + 1
+}
 
 fn draw_card(p: &mut Painter, e: &Entry, ox: f32) {
     let t = p.adj.template;
@@ -374,8 +399,6 @@ fn f_column(t: &Template, rect_x: f32, x: f32) -> f32 {
 /// 個人情報・作品名が 1 列に入る字数
 pub const FRESHMAN_MAX_CHARS: usize = 20;
 pub const FRESHMAN_COMMENT_MAX_CHARS: usize = 45;
-/// コメントが入る行数（x=90 から 15pt ずつ左へ、枠の左端まで）
-pub const FRESHMAN_COMMENT_MAX_LINES: usize = 7;
 
 /// 個人情報の列に書く文字列「学部学年　氏名（ふりがな）」。
 pub fn freshman_personal(e: &Entry) -> String {

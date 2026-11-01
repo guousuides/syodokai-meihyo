@@ -22,6 +22,11 @@ pub enum Mode {
     Fonts,
 }
 
+/// この秒数以内の編集は、元に戻すときに 1 回の操作としてまとめる。
+const UNDO_GROUP_SECONDS: f32 = 0.8;
+/// 元に戻せる回数。
+const UNDO_LIMIT: usize = 100;
+
 /// 開いている CSV。
 pub struct Doc {
     pub sheet: Sheet,
@@ -29,11 +34,31 @@ pub struct Doc {
     pub dirty: bool,
     pub entries: Vec<Entry>,
     pub issues: Vec<Vec<Issue>>,
+    /// チェックに使うテンプレート（App が設定の変更に合わせて更新する）
+    pub template: meihyo_core::Template,
+    /// 元に戻す・やり直す
+    undo: Vec<Sheet>,
+    redo: Vec<Sheet>,
+    /// 直近の編集のあとの内容
+    last: Sheet,
+    last_edit: Instant,
 }
 
 impl Doc {
     pub fn new(sheet: Sheet, path: Option<PathBuf>) -> Self {
-        let mut doc = Doc { sheet, path, dirty: false, entries: Vec::new(), issues: Vec::new() };
+        let last = sheet.clone();
+        let mut doc = Doc {
+            sheet,
+            path,
+            dirty: false,
+            entries: Vec::new(),
+            issues: Vec::new(),
+            template: Default::default(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last,
+            last_edit: Instant::now(),
+        };
         doc.refresh();
         doc
     }
@@ -41,11 +66,49 @@ impl Doc {
     /// 表から名票データとチェック結果を作り直す。
     pub fn refresh(&mut self) {
         self.entries = self.sheet.entries();
-        self.issues = self.entries.iter().map(meihyo_core::review).collect();
+        self.issues = self.entries.iter().map(|e| meihyo_core::review(e, &self.template)).collect();
     }
 
     /// 編集したときに呼ぶ。
     pub fn edited(&mut self) {
+        self.dirty = true;
+        self.refresh();
+        if self.sheet == self.last {
+            return;
+        }
+        // 続けて入力している間は 1 回の操作としてまとめる
+        if self.undo.is_empty() || self.last_edit.elapsed().as_secs_f32() > UNDO_GROUP_SECONDS {
+            self.undo.push(self.last.clone());
+            if self.undo.len() > UNDO_LIMIT {
+                self.undo.remove(0);
+            }
+        }
+        self.redo.clear();
+        self.last = self.sheet.clone();
+        self.last_edit = Instant::now();
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// `back` なら元に戻す、そうでなければやり直す。
+    fn step_history(&mut self, back: bool) {
+        let popped = if back { self.undo.pop() } else { self.redo.pop() };
+        let Some(sheet) = popped else { return };
+        let current = std::mem::replace(&mut self.sheet, sheet);
+        if back {
+            self.redo.push(current);
+        } else {
+            self.undo.push(current);
+        }
+        self.last = self.sheet.clone();
+        // 次の入力は別の操作として記録する
+        self.last_edit = Instant::now() - std::time::Duration::from_secs_f32(UNDO_GROUP_SECONDS + 1.0);
         self.dirty = true;
         self.refresh();
     }
@@ -99,6 +162,9 @@ pub struct App {
     pub review: views::review::State,
     pub table: views::table::State,
     pub print: views::print::State,
+    pub overview: views::overview::State,
+    /// 開いた CSV の列が作成モードと合わないときの確認（その CSV らしい種類）
+    kind_prompt: Option<CardKind>,
     pub adjust: views::adjust::State,
     pub direct: views::direct::State,
     pub fonts: fonts::Store,
@@ -139,6 +205,8 @@ impl App {
             review: Default::default(),
             table: Default::default(),
             print: Default::default(),
+            overview: Default::default(),
+            kind_prompt: None,
             adjust: Default::default(),
             direct: Default::default(),
             fonts,
@@ -361,6 +429,8 @@ impl App {
         match result {
             Ok(sheet) => {
                 let mut sheet = sheet;
+                let guess = sheet.guess_kind();
+                self.kind_prompt = (guess != self.kind).then_some(guess);
                 // 左のメニューの作成モード（個人／合作／新入生）で読み込む
                 sheet.set_kind(self.kind);
                 let doc = Doc::new(sheet, Some(path));
@@ -443,6 +513,14 @@ impl App {
                         }
                         if ui.add(theme::ghost("開く…")).on_hover_text("Ctrl+O").clicked() {
                             self.open_dialog();
+                        }
+                        let can_redo = self.doc.as_ref().is_some_and(Doc::can_redo);
+                        if ui.add_enabled(can_redo, theme::ghost("やり直す")).on_hover_text("Ctrl+Y").clicked() {
+                            self.history(false);
+                        }
+                        let can_undo = self.doc.as_ref().is_some_and(Doc::can_undo);
+                        if ui.add_enabled(can_undo, theme::ghost("元に戻す")).on_hover_text("Ctrl+Z").clicked() {
+                            self.history(true);
                         }
                         ui.menu_button(RichText::new("新規").color(theme::ACCENT_TEXT), |ui| {
                             if ui.button("個人の名票").clicked() {
@@ -598,6 +676,47 @@ impl App {
         });
     }
 
+    /// 開いた CSV が作成モードと合わないようなら、切り替えるか聞く。
+    fn kind_modal(&mut self, ctx: &egui::Context) {
+        let Some(guess) = self.kind_prompt else { return };
+        let mut choice = None;
+        egui::Modal::new(egui::Id::unique("kind_prompt")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            theme::section_title(ui, "作成モードと CSV が合っていないようです", "");
+            ui.label(format!("この CSV は「{}」の名票の列に見えます。今の作成モードは「{}」です。", guess.label(), self.kind.label()));
+            ui.add_space(16.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("このまま開く").clicked() {
+                    choice = Some(false);
+                }
+                if ui.add(theme::primary(&format!("「{}」に切り替える", guess.label()))).clicked() {
+                    choice = Some(true);
+                }
+            });
+        });
+        let Some(switch) = choice else { return };
+        self.kind_prompt = None;
+        if switch {
+            // 今のモード用に足した列が残らないよう、ファイルから読み直す
+            self.kind = guess;
+            let path = self.doc.as_ref().and_then(|d| d.path.clone());
+            self.open(path);
+        }
+    }
+
+    /// 元に戻す（`back`）・やり直す。
+    fn history(&mut self, back: bool) {
+        let kind = self.kind;
+        let Some(doc) = &mut self.doc else { return };
+        doc.step_history(back);
+        // 作成モードは履歴の対象にしない
+        if doc.sheet.kind != kind {
+            doc.sheet.set_kind(kind);
+            doc.refresh();
+        }
+        self.selected = self.selected.min(doc.entries.len().saturating_sub(1));
+    }
+
     fn confirm_modal(&mut self, ctx: &egui::Context) {
         let Some(action) = self.pending.clone() else { return };
         let mut choice = None;
@@ -652,6 +771,12 @@ impl App {
         if shortcut(ctx, Key::O, false) {
             self.open_dialog();
         }
+        if shortcut(ctx, Key::Z, false) {
+            self.history(true);
+        }
+        if shortcut(ctx, Key::Y, false) || shortcut(ctx, Key::Z, true) {
+            self.history(false);
+        }
         let dropped = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(path) = dropped {
             self.request(Pending::Open(Some(path)));
@@ -684,9 +809,17 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.shortcuts(&ctx);
+        // テンプレートが変わったら、はみ出しのチェックをやり直す
+        if let Some(doc) = &mut self.doc {
+            if doc.template != self.adj.template {
+                doc.template = self.adj.template;
+                doc.refresh();
+            }
+        }
         if self.fullscreen.is_some() {
             self.fullscreen_view(ui);
             self.confirm_modal(&ctx);
+        self.kind_modal(&ctx);
             return;
         }
         self.top_bar(ui);
@@ -716,6 +849,7 @@ impl eframe::App for App {
                 }
             });
         self.confirm_modal(&ctx);
+        self.kind_modal(&ctx);
     }
 }
 

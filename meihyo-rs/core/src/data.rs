@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::font;
+use crate::adjust::Template;
 use crate::layout;
 
 /// Google フォームの CSV で使う列。新規作成時やレビュー画面の並び順に使う。
@@ -206,6 +207,18 @@ impl Sheet {
         self.rows.iter().map(|row| cols.iter().map(|&c| row[c].as_str()).collect()).collect()
     }
 
+    /// 列から見て、どの種類の名票の CSV らしいか（自動では切り替えず、確認に使う）。
+    pub fn guess_kind(&self) -> CardKind {
+        let filled = |name: &str| self.column(name).is_some_and(|c| self.rows.iter().any(|r| !r[c].trim().is_empty()));
+        if self.column("氏名").is_none() {
+            CardKind::Freshman
+        } else if filled("団体名") {
+            CardKind::Group
+        } else {
+            CardKind::Personal
+        }
+    }
+
     pub fn entry(&self, row: usize) -> Entry {
         let map: HashMap<&str, &str> = self
             .headers
@@ -327,11 +340,13 @@ fn build_entry(row: &HashMap<&str, &str>, kind: CardKind) -> Entry {
     };
 
     // ふりがなは個人なら（）で囲む。合作は旧版と同じくそのまま
-    let furigana = get("ふりがな").trim().to_string();
+    // 名前の空白: 前後は除き、間の半角は全角にそろえる
+    let spaced = |s: String| s.trim().replace(' ', "　");
+    let furigana = spaced(get("ふりがな"));
     let furigana = if furigana.is_empty() || group { furigana } else { format!("（{furigana}）") };
 
     Entry {
-        name: get("氏名"),
+        name: spaced(get("氏名")),
         furigana,
         department_year,
         work_type,
@@ -351,8 +366,10 @@ fn build_entry(row: &HashMap<&str, &str>, kind: CardKind) -> Entry {
 fn build_freshman(row: &HashMap<&str, &str>) -> Entry {
     // 半角の（）は全角に
     let get = |key: &str| row.get(key).map(|v| v.replace('(', "（").replace(')', "）")).unwrap_or_default();
-    let name = get("名前");
-    let furigana = get("ふりがな").trim().to_string();
+    // 新入生は 1 列に続けて書くので、フォームに入った空白は詰める
+    let squeeze = |s: String| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let name = squeeze(get("名前"));
+    let furigana = squeeze(get("ふりがな"));
     let furigana = if furigana.is_empty() || (furigana.starts_with('（') && furigana.ends_with('）')) {
         furigana
     } else {
@@ -420,9 +437,9 @@ pub struct Issue {
 }
 
 /// 1 人分の入力をチェックする。
-pub fn review(entry: &Entry) -> Vec<Issue> {
+pub fn review(entry: &Entry, template: &Template) -> Vec<Issue> {
     if entry.is_freshman() {
-        return review_freshman(entry);
+        return review_freshman(entry, template);
     }
     let mut issues = Vec::new();
     let mut push = |severity, column: &str, message: String| {
@@ -461,10 +478,10 @@ pub fn review(entry: &Entry) -> Vec<Issue> {
         }
     }
     let name_height = len(&entry.name) * layout::BIG_SIZE + len(&entry.furigana) * layout::FURIGANA_SIZE;
-    if name_height > layout::NAME_SPACE {
+    if name_height > layout::name_space(template) {
         push(Severity::Error, "氏名", "氏名とふりがなが長すぎて枠からはみ出します。".into());
     }
-    if len(&entry.work_info) * layout::BIG_SIZE > layout::WORK_INFO_SPACE {
+    if len(&entry.work_info) * layout::BIG_SIZE > layout::work_info_space(template) {
         push(Severity::Error, &col("作品名"), "作品情報（作者名・作品名）が長すぎて枠からはみ出します。".into());
     }
     let lines = layout::wrap_count(&entry.shakubun, layout::BODY_MAX_CHARS) + 1;
@@ -472,8 +489,15 @@ pub fn review(entry: &Entry) -> Vec<Issue> {
         push(Severity::Error, &col("釈文"), format!("釈文が {lines} 行になり、枠（{} 行）からはみ出します。", layout::SHAKUBUN_MAX_LINES));
     }
     let lines = layout::wrap_count(&entry.comment, layout::BODY_MAX_CHARS) + 1;
-    if lines > layout::COMMENT_MAX_LINES {
-        push(Severity::Error, &col("コメント"), format!("コメントが {lines} 行になり、枠（{} 行）からはみ出します。", layout::COMMENT_MAX_LINES));
+    if !layout::comment_fits(&entry.comment, template) {
+        push(Severity::Error, &col("コメント"), format!("コメントが {lines} 行になり、枠からはみ出します。"));
+    }
+    // 枠の高さを縮めたとき、行の途中で下にはみ出さないか
+    let fit = layout::body_chars_fit(template);
+    for (base, text) in [("釈文", &entry.shakubun), ("コメント", &entry.comment)] {
+        if layout::wrap_count(text, fit) > layout::wrap_count(text, layout::BODY_MAX_CHARS) {
+            push(Severity::Error, &col(base), format!("{base}の行が枠の高さ（{fit} 字分）より長く、下にはみ出します。"));
+        }
     }
 
     // フォントにない文字（PDF で表示されない）
@@ -496,7 +520,7 @@ pub fn review(entry: &Entry) -> Vec<Issue> {
 }
 
 /// 新入生の名票のチェック（姓・名・作品名・コメントの列で知らせる）。
-fn review_freshman(entry: &Entry) -> Vec<Issue> {
+fn review_freshman(entry: &Entry, template: &Template) -> Vec<Issue> {
     let mut issues = Vec::new();
     let mut push = |severity, column: &str, message: String| {
         issues.push(Issue { severity, column: column.to_string(), message });
@@ -524,8 +548,20 @@ fn review_freshman(entry: &Entry) -> Vec<Issue> {
         push(Severity::Warning, "作品名", "作品名が 1 列に収まらず、2 列になります。".into());
     }
     let lines = layout::wrap_count(&entry.comment, layout::FRESHMAN_COMMENT_MAX_CHARS) + 1;
-    if lines > layout::FRESHMAN_COMMENT_MAX_LINES {
-        push(Severity::Error, "コメント", format!("コメントが {lines} 行になり、枠（{} 行）からはみ出します。", layout::FRESHMAN_COMMENT_MAX_LINES));
+    let max_lines = layout::freshman_comment_lines(template);
+    if lines > max_lines {
+        push(Severity::Error, "コメント", format!("コメントが {lines} 行になり、枠（{max_lines} 行）からはみ出します。"));
+    }
+    // 枠の高さを縮めたとき、列の途中で下にはみ出さないか
+    let fits = [
+        ("名前", personal.as_str(), layout::FRESHMAN_MAX_CHARS, layout::freshman_chars_fit(template, 30.0, 14.0)),
+        ("作品名", entry.work_name.as_str(), layout::FRESHMAN_MAX_CHARS, layout::freshman_chars_fit(template, 60.0, 14.0)),
+        ("コメント", entry.comment.as_str(), layout::FRESHMAN_COMMENT_MAX_CHARS, layout::freshman_chars_fit(template, 20.0, 11.0)),
+    ];
+    for (column, text, max, fit) in fits {
+        if layout::wrap_count(text, fit) > layout::wrap_count(text, max) {
+            push(Severity::Error, column, format!("{column}の列が枠の高さ（{fit} 字分）より長く、下にはみ出します。"));
+        }
     }
     for (column, text) in [("名前", &personal), ("作品名", &entry.work_name), ("コメント", &entry.comment)] {
         let missing: String = text.chars().filter(|c| !c.is_whitespace() && !font::has_glyph(*c)).collect();
@@ -561,7 +597,7 @@ mod tests {
         assert_eq!(e.work_info, "臨　王羲之　「蘭亭序」");
         assert_eq!(e.work_info_exp, "王羲之「蘭亭序」");
         assert_eq!(e.file_name(), "佐久間信之 臨　王羲之　「蘭亭序」.pdf");
-        assert!(review(&e).is_empty(), "{:?}", review(&e));
+        assert!(review(&e, &Template::default()).is_empty(), "{:?}", review(&e, &Template::default()));
     }
 
     #[test]
@@ -589,7 +625,7 @@ mod tests {
         assert_eq!(e.name, "山田太郎");
         assert_eq!(e.furigana, "（やまだたろう）");
         assert_eq!(e.work_name, "飛（とぶ）"); // 半角の（）は全角に
-        assert!(review(&e).is_empty(), "{:?}", review(&e));
+        assert!(review(&e, &Template::default()).is_empty(), "{:?}", review(&e, &Template::default()));
     }
 
     #[test]
@@ -605,6 +641,39 @@ mod tests {
     }
 
     #[test]
+    fn name_spaces() {
+        let csv = "名前,ふりがな,学部,学年,作品名,コメント\n山田 太郎,やまだ　たろう,文学部,一年,飛,\n";
+        let mut sheet = Sheet::parse(csv.as_bytes()).unwrap();
+        sheet.set_kind(CardKind::Freshman);
+        let e = sheet.entry(0);
+        assert_eq!(e.name, "山田太郎");
+        assert_eq!(e.furigana, "（やまだたろう）");
+
+        let csv = "氏名,ふりがな,学部,学年,作品形式\n 山田 太郎 ,やまだ たろう,文学部,一年,臨\n";
+        let e = Sheet::parse(csv.as_bytes()).unwrap().entry(0);
+        assert_eq!(e.name, "山田　太郎");
+        assert_eq!(e.furigana, "（やまだ　たろう）");
+    }
+
+    #[test]
+    fn guess_kind() {
+        let parse = |csv: &str| Sheet::parse(csv.as_bytes()).unwrap().guess_kind();
+        assert_eq!(parse("名前,ふりがな\n山田,やまだ\n"), CardKind::Freshman);
+        assert_eq!(parse("氏名,団体名\n山田,書道会\n"), CardKind::Group);
+        assert_eq!(parse("氏名,団体名\n山田,\n"), CardKind::Personal);
+    }
+
+    #[test]
+    fn review_follows_template() {
+        let csv = "氏名,ふりがな,学部,学年,作品形式,作者名,作品名（臨書）,コメント（臨書）\n山田,やまだ,文学部,一年,臨,王羲之,蘭亭序,あいうえお\n";
+        let e = Sheet::parse(csv.as_bytes()).unwrap().entry(0);
+        let mut t = Template::default();
+        assert!(review(&e, &t).iter().all(|i| i.severity != Severity::Error), "{:?}", review(&e, &t));
+        t.top_height = 330.0; // 氏名の欄が 15pt しかない
+        assert!(review(&e, &t).iter().any(|i| i.column == "氏名"));
+    }
+
+    #[test]
     fn csv_roundtrip() {
         let sheet = Sheet::parse(CSV.as_bytes()).unwrap();
         assert_eq!(Sheet::parse(&sheet.to_csv()).unwrap(), sheet);
@@ -617,7 +686,7 @@ mod tests {
         sheet.rows[0][furi] = "サクマ".into();
         let comment = sheet.column("コメント（臨書）").unwrap();
         sheet.rows[0][comment] = "あ".repeat(400);
-        let issues = review(&sheet.entry(0));
+        let issues = review(&sheet.entry(0), &Template::default());
         assert!(issues.iter().any(|i| i.column == "ふりがな"));
         assert!(issues.iter().any(|i| i.column == "コメント（臨書）" && i.severity == Severity::Error));
     }

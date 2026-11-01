@@ -109,6 +109,9 @@ pub struct Adjustments {
     /// 以前の設定ファイルにはないので、なければ既定値
     #[serde(default)]
     pub template: Template,
+    /// 名前を付けて残したテンプレート
+    #[serde(default)]
+    pub presets: BTreeMap<String, Template>,
 }
 
 impl Adjustments {
@@ -234,6 +237,7 @@ impl Default for Adjustments {
         let rotated = format!("()（）[]{{}}「」『』ー-→←↑↓＜＞〈〉～!:{LATIN}{FW_LATIN}");
         Adjustments {
             template: Template::default(),
+            presets: BTreeMap::new(),
             rotated,
             tables: BTreeMap::from([
                 (Field::DepartmentYear, department_year),

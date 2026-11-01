@@ -5,6 +5,53 @@ use eframe::egui::{self, CornerRadius, FontId, RichText, Sense, Stroke};
 use crate::app::{App, Mode};
 use crate::{render, theme};
 
+/// 一覧の並び（画面だけ。PDF の順番は CSV のまま）。
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sort {
+    #[default]
+    Input,
+    Furigana,
+    Department,
+    Issues,
+}
+
+impl Sort {
+    const ALL: [Sort; 4] = [Sort::Input, Sort::Furigana, Sort::Department, Sort::Issues];
+
+    fn label(self) -> &'static str {
+        match self {
+            Sort::Input => "入力順",
+            Sort::Furigana => "ふりがな順",
+            Sort::Department => "学部順",
+            Sort::Issues => "要確認を先に",
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct State {
+    pub query: String,
+    pub sort: Sort,
+}
+
+/// 検索と並べ替えのあとの、一覧に出す行番号。
+fn visible_rows(doc: &crate::app::Doc, state: &State) -> Vec<usize> {
+    let query = state.query.trim();
+    let mut rows: Vec<usize> = (0..doc.entries.len())
+        .filter(|&i| {
+            let e = &doc.entries[i];
+            query.is_empty() || [&e.name, &e.furigana, &e.department_year, &e.work_info].iter().any(|s| s.contains(query))
+        })
+        .collect();
+    match state.sort {
+        Sort::Input => {}
+        Sort::Furigana => rows.sort_by_key(|&i| doc.entries[i].furigana.clone()),
+        Sort::Department => rows.sort_by_key(|&i| doc.entries[i].department_year.clone()),
+        Sort::Issues => rows.sort_by_key(|&i| doc.issues[i].is_empty()),
+    }
+    rows
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let avail = ui.available_size();
     let preview_w = super::preview_width(avail);
@@ -54,11 +101,23 @@ fn list_card(app: &mut App, ui: &mut egui::Ui) {
         });
         ui.label(RichText::new("名前を押すと右に名票が表示されます。ダブルクリックでレビュー画面を開きます。").size(13.0).color(theme::MUTED));
         ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut app.overview.query).hint_text("名前・学部・作品で検索").desired_width(240.0));
+            egui::ComboBox::from_id_salt("overview_sort").selected_text(app.overview.sort.label()).show_ui(ui, |ui| {
+                for sort in Sort::ALL {
+                    ui.selectable_value(&mut app.overview.sort, sort, sort.label());
+                }
+            });
+            ui.label(RichText::new("画面の並びだけで、PDF の順番は変わりません").size(12.0).color(theme::MUTED));
+        });
+        ui.add_space(6.0);
+        let rows = visible_rows(doc, &app.overview);
 
         let mut clicked = None;
         let mut open_review = false;
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for (i, entry) in doc.entries.iter().enumerate() {
+            for &i in &rows {
+                let entry = &doc.entries[i];
                 let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), Sense::click());
                 let painter = ui.painter();
                 let selected = i == app.selected;
@@ -108,13 +167,18 @@ fn export_card(app: &mut App, ui: &mut egui::Ui) {
     theme::card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         theme::section_title(ui, "PDF を作る", "");
-        let width = (ui.available_width() - 10.0) / 2.0;
+        let width = (ui.available_width() - 20.0) / 3.0;
+        let per_page = meihyo_core::per_page(app.kind);
         ui.horizontal(|ui| {
-            if ui.add(theme::big_button("まとめて 1 つの PDF", "A4 1 枚に 2 人ずつ（印刷用）").min_size(egui::vec2(width, 64.0))).clicked() {
+            let combined_note = format!("A4 1 枚に {per_page} 人ずつ");
+            if ui.add(theme::big_button("まとめて 1 つの PDF", &combined_note).min_size(egui::vec2(width, 64.0))).clicked() {
                 export_combined(app);
             }
-            if ui.add(theme::big_button("1 人ずつ別の PDF", "選んだフォルダに nameplate フォルダを作って保存").min_size(egui::vec2(width, 64.0))).clicked() {
+            if ui.add(theme::big_button("1 人ずつ別の PDF", "nameplate フォルダに保存").min_size(egui::vec2(width, 64.0))).clicked() {
                 export_individual(app);
+            }
+            if ui.add(theme::big_button("印刷する", "PDF アプリで開いて印刷").min_size(egui::vec2(width, 64.0))).clicked() {
+                print(app);
             }
         });
         let flagged = app.doc.as_ref().map(|d| d.people_with_issues()).unwrap_or(0);
@@ -158,6 +222,41 @@ pub fn export_combined(app: &mut App) {
         Ok(()) => app.ok(format!("PDF を保存しました：{}", path.display())),
         Err(e) => app.error(e),
     }
+}
+
+/// まとめた PDF を一時フォルダに作り、PC の既定の PDF アプリで開く（そこから印刷する）。
+fn print(app: &mut App) {
+    let Some(doc) = &app.doc else { return };
+    let path = std::env::temp_dir().join("meihyo_print.pdf");
+    let result = meihyo_core::combined_pdf(&doc.entries, &app.adj)
+        .and_then(|pdf| std::fs::write(&path, pdf).map_err(|e| format!("印刷用の PDF を作れませんでした: {e}")))
+        .and_then(|_| open_with_default_app(&path).map_err(|e| format!("PDF を開けませんでした: {e}")));
+    match result {
+        Ok(()) => app.info("PDF を開きました。開いたアプリから印刷してください（用紙 A4・倍率 100%）。"),
+        Err(e) => app.error(e),
+    }
+}
+
+fn open_with_default_app(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", ""]).arg(path);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut c = std::process::Command::new("open");
+        c.arg(path);
+        c
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut command = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(path);
+        c
+    };
+    command.spawn().map(|_| ())
 }
 
 pub fn export_individual(app: &mut App) {

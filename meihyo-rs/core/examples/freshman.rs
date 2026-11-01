@@ -5,7 +5,7 @@ fn main() {
     sheet.set_kind(meihyo_core::CardKind::Freshman);
     let entries = sheet.entries();
     for e in &entries {
-        for issue in meihyo_core::review(e) {
+        for issue in meihyo_core::review(e, &Default::default()) {
             println!("{}: [{}] {}", e.name, issue.column, issue.message);
         }
     }

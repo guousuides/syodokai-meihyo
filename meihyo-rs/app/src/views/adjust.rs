@@ -423,7 +423,7 @@ fn inspector(app: &mut App, ui: &mut egui::Ui) {
             }
             if ui.button(RichText::new("すべて既定値に").color(theme::ERR)).on_hover_text("元に戻せません。必要なら先に書き出してください").clicked() {
                 // テンプレートはこの画面の対象外なので残す
-                app.adj = Adjustments { template: app.adj.template, ..Adjustments::default() };
+                app.adj = Adjustments { template: app.adj.template, presets: std::mem::take(&mut app.adj.presets), ..Adjustments::default() };
                 changed = true;
             }
         });

@@ -1,5 +1,7 @@
 //! テンプレートの編集（枠の大きさ・線の太さと色の薄さ・切り取り線の位置と点線の間隔）。
 
+use std::collections::BTreeMap;
+
 use eframe::egui::{self, RichText};
 use meihyo_core::{CardKind, Entry, LineStyle, Template};
 
@@ -46,6 +48,43 @@ fn group(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> bool
     changed
 }
 
+/// 名前を付けて残す・呼び出す・消す。
+fn presets(ui: &mut egui::Ui, list: &mut BTreeMap<String, Template>, t: &mut Template) -> bool {
+    let mut changed = false;
+    let id = ui.make_persistent_id("preset_name");
+    let mut name: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(&mut name).hint_text("名前（例：2026 春展）").desired_width(220.0));
+        let name_ok = !name.trim().is_empty();
+        if ui.add_enabled(name_ok, egui::Button::new("今の設定を保存")).clicked() {
+            list.insert(name.trim().to_string(), *t);
+            name.clear();
+            changed = true;
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(id, name));
+    let mut remove = None;
+    for (key, preset) in list.iter() {
+        ui.horizontal(|ui| {
+            ui.label(key);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(theme::ghost("削除")).clicked() {
+                    remove = Some(key.clone());
+                }
+                if ui.button("使う").clicked() {
+                    *t = *preset;
+                    changed = true;
+                }
+            });
+        });
+    }
+    if let Some(key) = remove {
+        list.remove(&key);
+        changed = true;
+    }
+    changed
+}
+
 /// プレビュー用の見本（2 人目は創作にして、横の切り取り線も見えるようにする）。
 fn samples(kind: CardKind) -> Vec<Entry> {
     let person = |name: &str, furigana: &str, work_type: &str, work_info: &str| Entry {
@@ -79,6 +118,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 theme::section_title(ui, "テンプレート", "変更はすぐ保存され、プレビューと PDF に反映されます。左のメニューの作成モードごとに見本が変わります。");
+                changed |= group(ui, "保存したテンプレート", |ui| presets(ui, &mut app.adj.presets, &mut t));
                 changed |= group(ui, "枠の大きさ", |ui| {
                     if freshman {
                         mm(ui, "幅", &mut t.freshman_width, 60.0..=95.0) | mm(ui, "高さ", &mut t.freshman_height, 100.0..=200.0)

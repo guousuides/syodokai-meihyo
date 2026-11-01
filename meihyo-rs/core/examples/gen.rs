@@ -9,7 +9,7 @@ fn main() {
     std::fs::write(out.join("combined.pdf"), meihyo_core::combined_pdf(&entries, &adj).unwrap()).unwrap();
     for e in &entries {
         std::fs::write(out.join(e.file_name()), meihyo_core::individual_pdf(e, &adj).unwrap()).unwrap();
-        for issue in meihyo_core::review(e) {
+        for issue in meihyo_core::review(e, &Default::default()) {
             println!("{}: [{}] {}", e.name, issue.column, issue.message);
         }
     }

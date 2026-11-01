@@ -77,7 +77,7 @@ fn offsets(region: Region, entry: &Entry, values: &[String]) -> Vec<usize> {
     let len = |s: &str| s.chars().count();
     if entry.is_freshman() && region == Region::Name {
         // 「学部学年　名前（ふりがな）」
-        let (dept, year, name) = (len(&values[0]), len(&values[1]), len(&values[2]));
+        let (dept, year, name) = (len(&values[0]), len(&values[1]), len(&entry.name));
         let name_start = dept + year + 1;
         let paren = usize::from(!entry.furigana.is_empty());
         return vec![0, dept, name_start, name_start + name + paren];
