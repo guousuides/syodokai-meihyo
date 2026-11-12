@@ -20,11 +20,15 @@ const BASIC_GROUP: [&str; 7] = ["団体名", "氏名", "ふりがな", "作品�
 /// 新入生は作品の列も含めて、フォームの列そのまま。
 const BASIC_FRESHMAN: [&str; 7] = ["名前", "ふりがな", "学部", "学年", "再提出", "作品名", "コメント"];
 
+/// 法帖コピーもフォームの列そのまま。
+const BASIC_COPYBOOK: [&str; 8] = ["姓", "名", "学部", "学年", "作品名", "作者", "釈文", "写真"];
+
 fn basic(kind: CardKind) -> &'static [&'static str] {
     match kind {
         CardKind::Personal => &BASIC,
         CardKind::Group => &BASIC_GROUP,
         CardKind::Freshman => &BASIC_FRESHMAN,
+        CardKind::Copybook => &BASIC_COPYBOOK,
     }
 }
 const WORK: [&str; 3] = ["作品名", "釈文", "コメント"];
@@ -113,7 +117,8 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
     let Some(doc) = &mut app.doc else { return };
     let rinsho = doc.entries[row].is_rinsho();
     let kind = doc.sheet.kind;
-    let freshman = kind == CardKind::Freshman;
+    // 新入生・法帖コピーは作品の列も基本情報に含めている
+    let freshman = matches!(kind, CardKind::Freshman | CardKind::Copybook);
     let issues = doc.issues[row].clone();
 
     theme::card().show(ui, |ui| {

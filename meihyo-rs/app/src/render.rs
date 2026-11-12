@@ -74,6 +74,17 @@ pub fn paint_ops(painter: &egui::Painter, view: &View, ops: &[Op], style: &Style
                 hits.push(GlyphHit { cell: cell_rect, drawn, ch: *ch, field: *field });
             }
             Op::Text { text: s, x, y, size } => text(painter, view, s, *x, *y, *size, 0.0, style.ink),
+            Op::Image { path, x, y, w, h } => {
+                let rect = Rect::from_two_pos(view.to_screen(*x, y + h), view.to_screen(x + w, *y));
+                match image_texture(painter.ctx(), path) {
+                    Some(tex) => {
+                        painter.image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                    }
+                    None => {
+                        painter.rect_filled(rect, 0.0, Color32::from_gray(235));
+                    }
+                }
+            }
             Op::Line { x1, y1, x2, y2, width, gray, dash } => {
                 let g = (gray * 255.0) as u8;
                 let stroke = Stroke::new(width * view.scale, Color32::from_gray(g));
@@ -90,6 +101,22 @@ pub fn paint_ops(painter: &egui::Painter, view: &View, ops: &[Op], style: &Style
         }
     }
     hits
+}
+
+/// 画面の大きさに縮めた写真（読み込みは 1 回だけ）。
+fn image_texture(ctx: &egui::Context, path: &std::path::Path) -> Option<egui::TextureHandle> {
+    let id = egui::Id::NULL.with(("copybook_image", path));
+    if let Some(cached) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
+        return cached;
+    }
+    let tex = image::open(path).ok().map(|img| {
+        let img = img.thumbnail(1600, 1600).to_rgba8();
+        let size = [img.width() as usize, img.height() as usize];
+        let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+        ctx.load_texture(path.to_string_lossy(), color, egui::TextureOptions::LINEAR)
+    });
+    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    tex
 }
 
 /// ベースライン左端 (x, y) から、反時計回り `theta` 度で文字列を描く。

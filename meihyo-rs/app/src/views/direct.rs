@@ -37,6 +37,15 @@ fn item(column: impl Into<String>, label: &'static str, multiline: bool) -> Item
 fn items(region: Region, rinsho: bool, kind: CardKind) -> Vec<Item> {
     let col = |base: &str| work_column(base, rinsho);
     let group = kind == CardKind::Group;
+    if kind == CardKind::Copybook {
+        // 法帖コピー: 「学部学年　　姓　名」、「臨　「作品名」　作者」、釈文
+        return match region {
+            Region::Name => vec![item("学部", "学部", false), item("学年", "学年", false), item("姓", "姓", false), item("名", "名", false)],
+            Region::WorkInfo => vec![item("作品名", "作品名", false), item("作者", "作者（いなければ「なし」）", false)],
+            Region::Shakubun => vec![item("釈文", "釈文", true)],
+            _ => Vec::new(),
+        };
+    }
     if kind == CardKind::Freshman {
         // 新入生: 個人情報の列に「学部学年　名前（ふりがな）」、作品名、コメント
         return match region {
@@ -68,6 +77,7 @@ fn region_label(region: Region, kind: CardKind) -> &'static str {
         (CardKind::Group, Region::DepartmentYear) => "団体名",
         (CardKind::Freshman, Region::Name) => "個人情報",
         (CardKind::Freshman, Region::WorkInfo) => "作品名",
+        (CardKind::Copybook, Region::Name) => "学部学年・名前",
         _ => region.label(),
     }
 }
@@ -75,6 +85,19 @@ fn region_label(region: Region, kind: CardKind) -> &'static str {
 /// 名票の上で、各項目が何文字目から書かれているか（描かれた字の並びでの位置）。
 fn offsets(region: Region, entry: &Entry, values: &[String]) -> Vec<usize> {
     let len = |s: &str| s.chars().count();
+    if entry.is_copybook() {
+        return match region {
+            // 「学部学年　　姓　名」
+            Region::Name => {
+                let (dept, year, sei) = (len(&values[0]), len(&values[1]), len(&values[2]));
+                let name_start = dept + year + 2;
+                vec![0, dept, name_start, name_start + sei + usize::from(sei > 0)]
+            }
+            // 「臨　「作品名」　作者」
+            Region::WorkInfo => vec![3, 3 + len(&values[0]) + 2],
+            _ => vec![0; values.len()],
+        };
+    }
     if entry.is_freshman() && region == Region::Name {
         // 「学部学年　名前（ふりがな）」
         let (dept, year, name) = (len(&values[0]), len(&values[1]), len(&entry.name));
@@ -132,6 +155,9 @@ fn region_glyphs(ops: &[Op], region: Region, rect: [f32; 4]) -> Vec<(f32, f32, f
             Op::Glyph { cell, size, field, .. } => {
                 let kind_ok = match region {
                     _ if *field == Field::Freshman => true,
+                    Region::Name if *field == Field::CopybookName => true,
+                    Region::WorkInfo if *field == Field::CopybookInfo => true,
+                    Region::Shakubun if *field == Field::CopybookBody => true,
                     Region::DepartmentYear => *field == Field::DepartmentYear,
                     Region::Name => *field == Field::Name,
                     Region::WorkInfo => *field == Field::WorkInfo,
@@ -365,7 +391,7 @@ fn edit_in_place(app: &mut App, ui: &mut egui::Ui, entry: &Entry, ops: &[Op], re
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(it.label).strong().color(theme::ACCENT_TEXT));
-                        if region == Region::WorkInfo && kind != CardKind::Freshman {
+                        if region == Region::WorkInfo && !matches!(kind, CardKind::Freshman | CardKind::Copybook) {
                             for (label, v) in [("臨書", true), ("創作", false)] {
                                 if ui.selectable_label(rinsho == v, label).clicked() && rinsho != v {
                                     toggle = Some(if v { "臨" } else { "創作" });
@@ -477,6 +503,14 @@ fn region_is_empty_click(e: &Entry, region: Region) -> bool {
 }
 
 fn is_empty(e: &Entry, region: Region) -> bool {
+    if e.is_copybook() {
+        return match region {
+            Region::Name => e.department_year.trim().is_empty(),
+            Region::WorkInfo => e.work_name.trim().is_empty(),
+            Region::Shakubun => e.shakubun.trim().is_empty(),
+            _ => true,
+        };
+    }
     if e.is_freshman() {
         return match region {
             Region::Name => e.department_year.trim().is_empty() && e.name.trim().is_empty() && e.furigana.trim().is_empty(),

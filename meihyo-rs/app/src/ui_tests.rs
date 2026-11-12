@@ -51,6 +51,26 @@ fn sample() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/sample_large.csv")
 }
 
+fn copybook_sample() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/copybook/copybook.csv")
+}
+
+#[test]
+fn copybook_finds_photos_next_to_csv() {
+    let mut h = harness();
+    step(&mut h);
+    app(&mut h).kind = CardKind::Copybook;
+    app(&mut h).open_path(copybook_sample());
+    step(&mut h);
+    let doc = app(&mut h).doc.as_ref().unwrap();
+    assert_eq!(doc.entries.len(), 2);
+    assert!(doc.entries.iter().all(|e| e.image.is_some()), "写真が見つからない");
+    assert_eq!(doc.entries[0].department_year, "政治経済学部二年　　田中　太郎");
+    app(&mut h).mode = Mode::Review;
+    step(&mut h);
+    shot(&mut h, "copybook_photo");
+}
+
 #[test]
 fn every_screen_in_every_kind() {
     for kind in CardKind::ALL {
@@ -61,6 +81,7 @@ fn every_screen_in_every_kind() {
             CardKind::Freshman => (temp_csv("all", FRESHMAN_CSV), "freshman"),
             CardKind::Group => (sample(), "group"),
             CardKind::Personal => (sample(), "personal"),
+            CardKind::Copybook => (copybook_sample(), "copybook"),
         };
         app(&mut h).open_path(csv);
         step(&mut h);

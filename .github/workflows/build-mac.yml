@@ -1,0 +1,18 @@
+name: Mac 版をビルド
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sh meihyo-rs/dist/package-mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meihyo-mac
+          path: meihyo-rs/dist/out/meihyo-mac.dmg

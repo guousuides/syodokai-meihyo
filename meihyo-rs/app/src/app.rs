@@ -406,6 +406,7 @@ impl App {
             headers: kind.columns().iter().map(|s| s.to_string()).collect(),
             rows: Vec::new(),
             kind,
+            base_dir: None,
         };
         self.doc = Some(Doc::new(sheet, None));
         self.selected = 0;
@@ -434,6 +435,8 @@ impl App {
         match result {
             Ok(sheet) => {
                 let mut sheet = sheet;
+                // 法帖コピーの写真は CSV と同じフォルダ（か、その中の img）から探す
+                sheet.base_dir = path.parent().map(|p| p.to_path_buf());
                 let guess = sheet.guess_kind();
                 self.kind_prompt = (guess != self.kind).then_some(guess);
                 // 左のメニューの作成モード（個人／合作／新入生）で読み込む
@@ -475,6 +478,12 @@ impl App {
             Ok(()) => {
                 doc.path = Some(path.clone());
                 doc.dirty = false;
+                let dir = path.parent().map(|p| p.to_path_buf());
+                if doc.sheet.base_dir != dir {
+                    doc.sheet.base_dir = dir;
+                    doc.last.base_dir = doc.sheet.base_dir.clone();
+                    doc.refresh();
+                }
                 self.ok(format!("保存しました（UTF-8）：{}", path.display()));
                 true
             }
@@ -537,6 +546,9 @@ impl App {
                             if ui.button("新入生の名票（A4 横に 3 人）").clicked() {
                                 self.request(Pending::New(CardKind::Freshman));
                             }
+                            if ui.button("法帖コピー（写真入り・A4 縦に 1 人）").clicked() {
+                                self.request(Pending::New(CardKind::Copybook));
+                            }
                         });
                     });
                 });
@@ -557,12 +569,18 @@ impl App {
                 ui.add_space(2.0);
                 let current = self.doc.as_ref().map(|d| d.sheet.kind).unwrap_or(self.kind);
                 let mut switch = None;
-                ui.columns(3, |cols| {
-                    for (col, (label, g, hint)) in cols.iter_mut().zip([
-                        ("個人", CardKind::Personal, "学部・学年で出品する名票"),
-                        ("合作", CardKind::Group, "団体名で出品する名票（ふりがなに（）を付けない）"),
-                        ("新入生", CardKind::Freshman, "新入生の名票（A4 横に 3 人。個人情報・作品名・コメント）"),
-                    ]) {
+                let kinds = [
+                    ("個人", CardKind::Personal, "学部・学年で出品する名票"),
+                    ("合作", CardKind::Group, "団体名で出品する名票（ふりがなに（）を付けない）"),
+                    ("新入生", CardKind::Freshman, "新入生の名票（A4 横に 3 人。個人情報・作品名・コメント）"),
+                    ("法帖コピー", CardKind::Copybook, "法帖コピー（A4 縦に 1 人。写真・作品情報・釈文・学部学年名前）"),
+                ];
+                for (i, pair) in kinds.chunks(2).enumerate() {
+                if i > 0 {
+                    ui.add_space(4.0);
+                }
+                ui.columns(2, |cols| {
+                    for (col, &(label, g, hint)) in cols.iter_mut().zip(pair) {
                         // 文字を中央にそろえたボタン
                         let on = current == g;
                         let (rect, response) = col.allocate_exact_size(egui::vec2(col.available_width(), 34.0), Sense::click());
@@ -579,6 +597,7 @@ impl App {
                         }
                     }
                 });
+                }
                 if let Some(g) = switch {
                     self.kind = g;
                     if let Some(doc) = &mut self.doc {
@@ -673,6 +692,10 @@ impl App {
                         ui.label(RichText::new("／").color(theme::MUTED));
                         if ui.link("新入生の名票").clicked() {
                             self.request(Pending::New(CardKind::Freshman));
+                        }
+                        ui.label(RichText::new("／").color(theme::MUTED));
+                        if ui.link("法帖コピー").clicked() {
+                            self.request(Pending::New(CardKind::Copybook));
                         }
                     });
                     ui.add_space(4.0);

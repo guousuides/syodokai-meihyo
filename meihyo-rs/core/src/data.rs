@@ -5,6 +5,7 @@
 //! 名票 1 枚分のデータ（`Entry`）は必要なときに行から作る。
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -52,6 +53,9 @@ pub const GROUP_COLUMNS: [&str; 14] = [
 /// 新入生の名票の Google フォームで使う列（旧 newbie.py）。
 pub const FRESHMAN_COLUMNS: [&str; 10] = ["タイムスタンプ", "メールアドレス", "Line名を教えてください！", "再提出", "学年", "学部", "名前", "ふりがな", "作品名", "コメント"];
 
+/// 法帖コピーの Google フォームで使う列（旧 copybook_app.py）。
+pub const COPYBOOK_COLUMNS: [&str; 10] = ["タイムスタンプ", "姓", "名", "学部", "学年", "作品名", "作者", "釈文", "写真アップロード", "写真"];
+
 /// 名票の種類（画面の「作成モード」で切り替える）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CardKind {
@@ -62,16 +66,19 @@ pub enum CardKind {
     Group,
     /// 新入生（A4 横に 3 人。個人情報・作品名・コメントだけ。旧 newbie.py）
     Freshman,
+    /// 法帖コピー（A4 縦に 1 人。写真・作品情報・釈文・学部学年名前。旧 copybook_app.py）
+    Copybook,
 }
 
 impl CardKind {
-    pub const ALL: [CardKind; 3] = [CardKind::Personal, CardKind::Group, CardKind::Freshman];
+    pub const ALL: [CardKind; 4] = [CardKind::Personal, CardKind::Group, CardKind::Freshman, CardKind::Copybook];
 
     pub fn label(self) -> &'static str {
         match self {
             CardKind::Personal => "個人",
             CardKind::Group => "合作",
             CardKind::Freshman => "新入生",
+            CardKind::Copybook => "法帖コピー",
         }
     }
 
@@ -81,6 +88,7 @@ impl CardKind {
             CardKind::Personal => &STANDARD_COLUMNS,
             CardKind::Group => &GROUP_COLUMNS,
             CardKind::Freshman => &FRESHMAN_COLUMNS,
+            CardKind::Copybook => &COPYBOOK_COLUMNS,
         }
     }
 }
@@ -92,6 +100,8 @@ pub struct Sheet {
     pub rows: Vec<Vec<String>>,
     /// 名票の種類（画面のトグルで切り替える。CSV には保存しない）
     pub kind: CardKind,
+    /// CSV のあるフォルダ（法帖コピーの写真を探す場所。CSV には保存しない）
+    pub base_dir: Option<PathBuf>,
 }
 
 impl Sheet {
@@ -124,7 +134,7 @@ impl Sheet {
             }
             rows.push(row);
         }
-        Ok(Sheet { headers, rows, kind: CardKind::Personal })
+        Ok(Sheet { headers, rows, kind: CardKind::Personal, base_dir: None })
     }
 
     /// UTF-8（BOM 付き・Excel でも文字化けしない）の CSV にする。
@@ -172,7 +182,12 @@ impl Sheet {
             CardKind::Personal => &["学部", "学年"],
             CardKind::Group => &["団体名"],
             CardKind::Freshman => &["学年", "学部", "名前", "ふりがな", "作品名", "コメント"],
+            CardKind::Copybook => &["学部", "学年", "作品名", "作者", "釈文", "写真"],
         };
+        if kind == CardKind::Copybook && self.column("姓").is_none() && self.column("氏名").is_none() {
+            self.ensure_column("姓");
+            self.ensure_column("名");
+        }
         for c in needed {
             self.ensure_column(c);
         }
@@ -210,7 +225,9 @@ impl Sheet {
     /// 列から見て、どの種類の名票の CSV らしいか（自動では切り替えず、確認に使う）。
     pub fn guess_kind(&self) -> CardKind {
         let filled = |name: &str| self.column(name).is_some_and(|c| self.rows.iter().any(|r| !r[c].trim().is_empty()));
-        if self.column("氏名").is_none() {
+        if self.column("写真").is_some() && self.column("釈文").is_some() {
+            CardKind::Copybook
+        } else if self.column("氏名").is_none() {
             CardKind::Freshman
         } else if filled("団体名") {
             CardKind::Group
@@ -226,6 +243,9 @@ impl Sheet {
             .map(String::as_str)
             .zip(self.rows[row].iter().map(String::as_str))
             .collect();
+        if self.kind == CardKind::Copybook {
+            return build_copybook(&map, self.base_dir.as_deref());
+        }
         build_entry(&map, self.kind)
     }
 
@@ -257,6 +277,10 @@ pub struct Entry {
     pub writer: String,
     /// 作品名（チェック用）。
     pub work_name: String,
+    /// 法帖コピーの写真（CSV の「写真」列の値）
+    pub image_name: String,
+    /// 見つかった写真のファイル
+    pub image: Option<PathBuf>,
 }
 
 impl Entry {
@@ -272,9 +296,13 @@ impl Entry {
         self.kind == CardKind::Freshman
     }
 
-    /// 個別出力時のファイル名。
+    pub fn is_copybook(&self) -> bool {
+        self.kind == CardKind::Copybook
+    }
+
+    /// 個別出力時のファイル名（法帖コピーは旧版と同じ「学部学年名前」）。
     pub fn file_name(&self) -> String {
-        let raw = format!("{} {}", self.name, self.work_info);
+        let raw = if self.is_copybook() { self.department_year.clone() } else { format!("{} {}", self.name, self.work_info) };
         let safe: String = raw
             .chars()
             .filter(|c| !matches!(c, '\\' | '/' | '*' | '?' | ':' | '"' | '<' | '>' | '|' | '\n' | '\r'))
@@ -359,7 +387,95 @@ fn build_entry(row: &HashMap<&str, &str>, kind: CardKind) -> Entry {
         writer,
         work_name,
         kind,
+        image_name: String::new(),
+        image: None,
     }
+}
+
+/// 法帖コピー（旧 copybook_app.py の preprocess_data）。
+fn build_copybook(row: &HashMap<&str, &str>, base_dir: Option<&Path>) -> Entry {
+    let get = |key: &str| row.get(key).map(|v| v.trim().to_string()).unwrap_or_default();
+    let spaced = |s: String| s.trim().replace(' ', "　");
+    // 姓・名の 2 列（旧版の形式）。なければ氏名 1 列
+    let (sei, mei) = (spaced(get("姓")), spaced(get("名")));
+    let name = if sei.is_empty() && mei.is_empty() {
+        spaced(get("氏名"))
+    } else {
+        [sei, mei].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("　")
+    };
+    let department_year = format!("{}{}　　{}", get("学部"), get("学年"), name).trim_matches('　').to_string();
+    let work_name = get("作品名");
+    let writer = get("作者");
+    let work_info = if work_name.is_empty() {
+        String::new()
+    } else if writer.is_empty() || writer == "なし" || writer == "無し" {
+        format!("臨　「{work_name}」")
+    } else {
+        format!("臨　「{work_name}」　{writer}")
+    };
+    let image_name = get("写真");
+    let image = find_image(base_dir, &image_name);
+    Entry {
+        name,
+        department_year,
+        work_type: "臨".into(),
+        work_info,
+        shakubun: split_shakubun(&get("釈文")),
+        resubmission: get("再提出"),
+        writer,
+        work_name,
+        image_name,
+        image,
+        kind: CardKind::Copybook,
+        ..Default::default()
+    }
+}
+
+/// 釈文が 31 字以上なら半分（奇数は前を 1 字多く）で 2 行に分ける。改行があればそのまま。
+pub fn split_shakubun(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() < 31 || text.contains('\n') {
+        return text.to_string();
+    }
+    let mid = chars.len().div_ceil(2);
+    format!("{}\n{}", chars[..mid].iter().collect::<String>(), chars[mid..].iter().collect::<String>())
+}
+
+/// 写真を探す。CSV のフォルダの「img」→ CSV のフォルダの順に、
+/// 同じ名前のファイル、なければ拡張子を除いた名前がどちらかに含まれる画像を探す（旧版と同じ）。
+pub fn find_image(base_dir: Option<&Path>, name: &str) -> Option<PathBuf> {
+    if name.is_empty() {
+        return None;
+    }
+    let base = base_dir.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+    let dirs = [base.join("img"), base];
+    for d in &dirs {
+        let p = d.join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let target = Path::new(name).file_stem()?.to_string_lossy().into_owned();
+    if target.is_empty() {
+        return None;
+    }
+    const EXTS: [&str; 6] = ["jpg", "jpeg", "png", "gif", "bmp", "webp"];
+    for d in &dirs {
+        let Ok(read) = std::fs::read_dir(d) else { continue };
+        let mut files: Vec<PathBuf> = read.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_file()).collect();
+        files.sort();
+        for f in files {
+            let ext = f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if !EXTS.contains(&ext.as_str()) {
+                continue;
+            }
+            let stem = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            if !stem.is_empty() && (target.contains(&stem) || stem.contains(&target)) {
+                return Some(f);
+            }
+        }
+    }
+    None
 }
 
 /// 新入生の名票（旧 newbie.py の preprocess_data）。
@@ -440,6 +556,9 @@ pub struct Issue {
 pub fn review(entry: &Entry, template: &Template) -> Vec<Issue> {
     if entry.is_freshman() {
         return review_freshman(entry, template);
+    }
+    if entry.is_copybook() {
+        return review_copybook(entry);
     }
     let mut issues = Vec::new();
     let mut push = |severity, column: &str, message: String| {
@@ -573,6 +692,44 @@ fn review_freshman(entry: &Entry, template: &Template) -> Vec<Issue> {
     issues
 }
 
+/// 法帖コピーのチェック。
+fn review_copybook(entry: &Entry) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    let mut push = |severity, column: &str, message: String| {
+        issues.push(Issue { severity, column: column.to_string(), message });
+    };
+    if entry.name.trim().is_empty() {
+        push(Severity::Error, "姓", "名前が空です。".into());
+    }
+    if entry.work_name.trim().is_empty() {
+        push(Severity::Error, "作品名", "作品名が空です。".into());
+    }
+    if entry.image_name.is_empty() {
+        push(Severity::Error, "写真", "写真のファイル名が空です。".into());
+    } else if entry.image.is_none() {
+        push(Severity::Error, "写真", format!("写真「{}」が見つかりません。CSV と同じフォルダか、その中の img フォルダに置いてください。", entry.image_name));
+    }
+    let len = |s: &str| s.chars().count();
+    if len(&entry.department_year) > layout::COPYBOOK_MAX_CHARS {
+        push(Severity::Error, "学部", "学部学年・名前が長すぎて、ページからはみ出します。".into());
+    }
+    if len(&entry.work_info) > layout::COPYBOOK_MAX_CHARS {
+        push(Severity::Error, "作品名", "作品情報（作品名・作者）が長すぎて、ページからはみ出します。".into());
+    }
+    let lines = layout::wrap_count(&entry.shakubun, layout::COPYBOOK_LINE_CHARS) + 1;
+    if lines > layout::COPYBOOK_MAX_LINES {
+        push(Severity::Error, "釈文", format!("釈文が {lines} 行になり、学部学年・名前の列と重なります（{} 行まで）。", layout::COPYBOOK_MAX_LINES));
+    }
+    for (column, text) in [("姓", &entry.department_year), ("作品名", &entry.work_info), ("釈文", &entry.shakubun)] {
+        let missing: String = text.chars().filter(|c| !c.is_whitespace() && !font::has_glyph(*c)).collect();
+        if !missing.is_empty() {
+            push(Severity::Error, column, format!("フォントにない文字があり、PDF で表示されません：{missing}（「フォント」画面で対応フォントを追加できます）"));
+        }
+    }
+    issues.sort_by_key(|i| i.severity);
+    issues
+}
+
 fn is_hiragana_like(c: char) -> bool {
     matches!(c, 'ぁ'..='ゖ' | 'ー' | '・' | '　' | ' ' | 'ゝ' | 'ゞ')
 }
@@ -671,6 +828,37 @@ mod tests {
         assert!(review(&e, &t).iter().all(|i| i.severity != Severity::Error), "{:?}", review(&e, &t));
         t.top_height = 330.0; // 氏名の欄が 15pt しかない
         assert!(review(&e, &t).iter().any(|i| i.column == "氏名"));
+    }
+
+    #[test]
+    fn copybook_row() {
+        let csv = "タイムスタンプ,姓,名,学部,学年,作品名,作者,釈文,写真アップロード,写真
+2026/04/12,田中,太郎,政治経済学部,二年,蜀素帖,米芾,青松勁挺姿。凌霄恥屈盤。種種出枝葉。牽連上松端。秋花起絳烟。旖旎雲錦殷。不羞不自立。舒光射丸丸。柏見吐子效。鶴疑縮頸還。,https://example.com,田中太郎蜀素帖
+2026/04/12,佐藤,花子,基幹理工学部,三年,蘭亭序,なし,觀宇宙之大,,
+";
+        let mut sheet = Sheet::parse(csv.as_bytes()).unwrap();
+        assert_eq!(sheet.guess_kind(), CardKind::Copybook);
+        sheet.set_kind(CardKind::Copybook);
+        let e = sheet.entry(0);
+        assert_eq!(e.department_year, "政治経済学部二年　　田中　太郎");
+        assert_eq!(e.work_info, "臨　「蜀素帖」　米芾");
+        assert_eq!(e.shakubun, "青松勁挺姿。凌霄恥屈盤。種種出枝葉。牽連上松端。秋花起絳烟。\n旖旎雲錦殷。不羞不自立。舒光射丸丸。柏見吐子效。鶴疑縮頸還。");
+        assert_eq!(e.file_name(), "政治経済学部二年　　田中　太郎.pdf");
+        assert!(review(&e, &Template::default()).iter().any(|i| i.column == "写真"));
+        let e = sheet.entry(1);
+        assert_eq!(e.work_info, "臨　「蘭亭序」");
+        assert_eq!(e.shakubun, "觀宇宙之大");
+    }
+
+    #[test]
+    fn copybook_finds_image() {
+        let dir = std::env::temp_dir().join(format!("meihyo_cb_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("img")).unwrap();
+        std::fs::write(dir.join("img").join("田中太郎蜀素帖 - someone.png"), b"x").unwrap();
+        let found = find_image(Some(&dir), "田中太郎蜀素帖").unwrap();
+        assert!(found.ends_with("田中太郎蜀素帖 - someone.png"));
+        assert!(find_image(Some(&dir), "佐藤花子").is_none());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

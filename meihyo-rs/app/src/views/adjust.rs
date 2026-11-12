@@ -31,6 +31,9 @@ impl Default for State {
             (Field::WorkInfo, "臨　王羲之　「蘭亭序」".to_string()),
             (Field::Body, "初めて(行書)に「挑戦」しました。ＡＢＣ、ーー123→".to_string()),
             (Field::Hanging, "永和九年。歳在癸丑、暮春之初」".to_string()),
+            (Field::CopybookName, "政治経済学部二年　　早稲田　太郎".to_string()),
+            (Field::CopybookInfo, "臨　「蘭亭序」　王羲之".to_string()),
+            (Field::CopybookBody, "永和九年、歳在癸丑。暮春之初（会于会稽山陰之蘭亭）".to_string()),
         ]);
         State { field: Field::WorkInfo, ch: Some('「'), samples, new_char: String::new(), whole_card: false, dragging: false }
     }

@@ -1,7 +1,8 @@
 //! `layout::Op` を PDF に書き出す。
 
+use printpdf::image_crate::{self, imageops::FilterType, DynamicImage, GenericImageView, Rgb, RgbImage};
 use printpdf::{
-    Color, Greyscale, IndirectFontRef, Line, LineDashPattern, Mm, PdfDocument, PdfLayerReference,
+    Color, Greyscale, Image, ImageTransform, IndirectFontRef, Line, LineDashPattern, Mm, PdfDocument, PdfLayerReference,
     Point, Pt, TextMatrix, TextRenderingMode,
 };
 
@@ -10,8 +11,8 @@ use crate::data::Entry;
 use crate::font;
 use crate::layout::{self, Op, BOLD_WIDTH_RATIO, PAGE_HEIGHT, PAGE_WIDTH, USE_BOLD};
 
-/// 全員分を 1 つの PDF に（1 ページに 2 人）。
-/// 個人・合作は A4 縦に 2 人、新入生は A4 横に 3 人。
+/// 全員分を 1 つの PDF に。
+/// 個人・合作は A4 縦に 2 人、新入生は A4 横に 3 人、法帖コピーは A4 縦に 1 人。
 pub fn combined_pdf(entries: &[Entry], adj: &Adjustments) -> Result<Vec<u8>, String> {
     let kind = entries.first().map(|e| e.kind).unwrap_or_default();
     let mut size = (PAGE_WIDTH, PAGE_HEIGHT);
@@ -52,10 +53,44 @@ fn build(title: &str, pages: &[Vec<Op>], size: (f32, f32)) -> Result<Vec<u8>, St
             doc.get_page(p).get_layer(l)
         };
         for op in ops {
-            draw(&layer, &fonts, op);
+            if let Op::Image { path, x, y, w, h } = op {
+                image(&layer, path, *x, *y, *w, *h)?;
+            } else {
+                draw(&layer, &fonts, op);
+            }
         }
     }
     doc.save_to_bytes().map_err(|e| format!("PDF の書き出しに失敗しました: {e}"))
+}
+
+/// 写真の解像度の上限（長い辺の px）。A4 の高さで 300dpi 程度。
+const MAX_IMAGE_PX: u32 = 3000;
+
+fn image(layer: &PdfLayerReference, path: &std::path::Path, x: f32, y: f32, w: f32, h: f32) -> Result<(), String> {
+    let img = image_crate::open(path).map_err(|e| format!("写真「{}」を読めませんでした: {e}", path.display()))?;
+    let img = if img.width().max(img.height()) > MAX_IMAGE_PX { img.resize(MAX_IMAGE_PX, MAX_IMAGE_PX, FilterType::Lanczos3) } else { img };
+    // 透明な部分は白にする
+    let rgba = img.to_rgba8();
+    let (pw, ph) = img.dimensions();
+    let rgb = RgbImage::from_fn(pw, ph, |px, py| {
+        let p = rgba.get_pixel(px, py).0;
+        let a = p[3] as u32;
+        let mix = |c: u8| ((c as u32 * a + 255 * (255 - a)) / 255) as u8;
+        Rgb([mix(p[0]), mix(p[1]), mix(p[2])])
+    });
+    // dpi 72 なら 1px = 1pt。そこから枠の大きさへ拡大縮小
+    Image::from_dynamic_image(&DynamicImage::ImageRgb8(rgb)).add_to_layer(
+        layer.clone(),
+        ImageTransform {
+            translate_x: Some(Mm::from(Pt(x))),
+            translate_y: Some(Mm::from(Pt(y))),
+            scale_x: Some(w / pw as f32),
+            scale_y: Some(h / ph as f32),
+            dpi: Some(72.0),
+            ..Default::default()
+        },
+    );
+    Ok(())
 }
 
 fn font_for(fonts: &[IndirectFontRef], c: char) -> &IndirectFontRef {
@@ -106,6 +141,7 @@ fn draw(layer: &PdfLayerReference, fonts: &[IndirectFontRef], op: &Op) {
             layer.add_line(Line { points: vec![p(*x1, *y1), p(*x2, *y2)], is_closed: false });
             layer.restore_graphics_state();
         }
+        Op::Image { .. } => {}
     }
 }
 

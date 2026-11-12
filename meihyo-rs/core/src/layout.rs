@@ -8,6 +8,10 @@ use crate::adjust::{Adj, Adjustments, Field, LineStyle, Template};
 use crate::data::{CardKind, Entry};
 use crate::font;
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
 // ==========================================
 // 設定
 // ==========================================
@@ -86,6 +90,8 @@ pub enum Op {
     /// 横書きの 1 行。
     Text { text: String, x: f32, y: f32, size: f32 },
     Line { x1: f32, y1: f32, x2: f32, y2: f32, width: f32, gray: f32, dash: Option<(f32, f32)> },
+    /// 画像（法帖コピーの写真）。(x, y) は左下、(w, h) は縦横比を保って枠に収めた大きさ。
+    Image { path: PathBuf, x: f32, y: f32, w: f32, h: f32 },
 }
 
 // ==========================================
@@ -371,6 +377,100 @@ fn draw_card(p: &mut Painter, e: &Entry, ox: f32) {
 }
 
 // ==========================================
+// 法帖コピー（A4 縦に 1 人。旧 copybook_app.py）
+// ==========================================
+
+/// 文字の大きさ（旧版と同じ 26pt）
+pub const COPYBOOK_SIZE: f32 = 26.0;
+/// 釈文の 1 行の字数
+pub const COPYBOOK_LINE_CHARS: usize = 30;
+/// 釈文が学部学年・名前の列と重ならずに入る行数
+pub const COPYBOOK_MAX_LINES: usize = 2;
+/// 1 列（ページの高さ）に入る字数
+pub const COPYBOOK_MAX_CHARS: usize = 31;
+const CB_NAME_X: f32 = 25.0;
+const CB_NAME_BOTTOM: f32 = 10.0;
+const CB_INFO_X: f32 = 525.0;
+const CB_INFO_Y: f32 = 775.0;
+const CB_BODY_X: f32 = 100.0;
+const CB_BODY_BOTTOM: f32 = 30.0;
+const CB_LINE_SPACING: f32 = 34.0;
+/// 写真を収める枠（中心と大きさ。縦 24.8cm）
+const CB_IMAGE: [f32; 4] = [330.0, 421.0, 360.0, 703.0];
+
+/// 画像の大きさ（px）。画面の再描画のたびに読まないように覚えておく。
+pub fn image_size(path: &Path) -> Option<(u32, u32)> {
+    static CACHE: Mutex<Option<HashMap<PathBuf, Option<(u32, u32)>>>> = Mutex::new(None);
+    let mut cache = CACHE.lock().ok()?;
+    let map = cache.get_or_insert_with(HashMap::new);
+    *map.entry(path.to_path_buf()).or_insert_with(|| printpdf::image_crate::image_dimensions(path).ok())
+}
+
+/// 下端が `bottom` に来るときの 1 文字目の y。
+fn cb_top(chars: usize, bottom: f32) -> f32 {
+    bottom + chars.saturating_sub(1) as f32 * COPYBOOK_SIZE
+}
+
+impl Painter<'_> {
+    /// 法帖コピーの釈文（旧版の折り返し。ぶら下げる字は次のマスに置いてから改行する）。
+    fn copybook_wrap(&mut self, text: &str, x: f32, y: f32) {
+        let size = COPYBOOK_SIZE;
+        let (mut cx, mut cy, mut count) = (x, y, 0usize);
+        for ch in text.chars() {
+            if ch == '\n' {
+                cx -= CB_LINE_SPACING;
+                cy = y;
+                count = 0;
+                continue;
+            }
+            let overflow = count >= COPYBOOK_LINE_CHARS;
+            let hanging = overflow && LEADING_PROHIBITED.contains(&ch);
+            if overflow && !hanging {
+                cx -= CB_LINE_SPACING;
+                cy = y;
+                count = 0;
+            }
+            let a = self.adj.get(Field::CopybookBody, ch);
+            self.glyph(ch, cx, cy, size, Field::CopybookBody, a);
+            if hanging {
+                cx -= CB_LINE_SPACING;
+                cy = y;
+                count = 0;
+            } else {
+                cy -= size;
+                count += 1;
+            }
+        }
+    }
+}
+
+fn draw_copybook(p: &mut Painter, e: &Entry) {
+    let [cx, cy, bw, bh] = CB_IMAGE;
+    match e.image.as_ref().and_then(|path| image_size(path).map(|s| (path, s))) {
+        Some((path, (pw, ph))) if pw > 0 && ph > 0 => {
+            let scale = (bw / pw as f32).min(bh / ph as f32);
+            let (w, h) = (pw as f32 * scale, ph as f32 * scale);
+            p.ops.push(Op::Image { path: path.clone(), x: cx - w / 2.0, y: cy - h / 2.0, w, h });
+        }
+        _ => {
+            // 写真がないときは、置く場所を薄い点線で示す
+            let (x0, y0, x1, y1) = (cx - bw / 2.0, cy - bh / 2.0, cx + bw / 2.0, cy + bh / 2.0);
+            for (a, b, c, d) in [(x0, y0, x1, y0), (x1, y0, x1, y1), (x1, y1, x0, y1), (x0, y1, x0, y0)] {
+                p.line(a, b, c, d, 0.8, 0.6, Some((4.0, 4.0)));
+            }
+            let msg = if e.image_name.is_empty() { "写真なし".to_string() } else { format!("写真が見つかりません：{}", e.image_name) };
+            let size = 12.0;
+            p.ops.push(Op::Text { x: cx - font::text_width(&msg, size) / 2.0, text: msg, y: cy, size });
+        }
+    }
+    let n = e.department_year.chars().count();
+    p.vertical(&e.department_year, CB_NAME_X, cb_top(n, CB_NAME_BOTTOM), COPYBOOK_SIZE, Field::CopybookName);
+    p.vertical(&e.work_info, CB_INFO_X, CB_INFO_Y, COPYBOOK_SIZE, Field::CopybookInfo);
+    let longest = e.shakubun.split('\n').map(|l| l.chars().count()).max().unwrap_or(0).min(COPYBOOK_LINE_CHARS);
+    p.copybook_wrap(&e.shakubun, CB_BODY_X, cb_top(longest, CB_BODY_BOTTOM));
+}
+
+// ==========================================
 // 新入生の名票（A4 横に 3 人。旧 newbie.py）
 // ==========================================
 
@@ -418,18 +518,26 @@ fn draw_freshman(p: &mut Painter, e: &Entry, rect_x: f32) {
 pub fn card_size(kind: CardKind) -> (f32, f32) {
     match kind {
         CardKind::Freshman => (F_SECTION_W, LANDSCAPE_HEIGHT),
+        CardKind::Copybook => (PAGE_WIDTH, PAGE_HEIGHT),
         _ => (HALF_WIDTH, PAGE_HEIGHT),
     }
 }
 
 /// 印刷 1 ページに並ぶ人数。
 pub fn per_page(kind: CardKind) -> usize {
-    if kind == CardKind::Freshman { 3 } else { 2 }
+    match kind {
+        CardKind::Freshman => 3,
+        CardKind::Copybook => 1,
+        _ => 2,
+    }
 }
 
 /// 印刷 1 ページ分（`entries` は 1 ページに並ぶ人。最大 `per_page` 人）。描画命令とページの大きさを返す。
 pub fn print_page(entries: &[Entry], adj: &Adjustments) -> (Vec<Op>, f32, f32) {
     let Some(first) = entries.first() else { return (Vec::new(), PAGE_WIDTH, PAGE_HEIGHT) };
+    if first.is_copybook() {
+        return individual_page(first, adj);
+    }
     if !first.is_freshman() {
         return (page(first, entries.get(1), true, adj), PAGE_WIDTH, PAGE_HEIGHT);
     }
@@ -447,6 +555,11 @@ pub fn print_page(entries: &[Entry], adj: &Adjustments) -> (Vec<Op>, f32, f32) {
 
 /// 1 人 1 ファイルのときの 1 ページ（新入生は A4 横の中央に 1 枚）。
 pub fn individual_page(e: &Entry, adj: &Adjustments) -> (Vec<Op>, f32, f32) {
+    if e.is_copybook() {
+        let mut p = Painter { ops: Vec::new(), adj };
+        draw_copybook(&mut p, e);
+        return (p.ops, PAGE_WIDTH, PAGE_HEIGHT);
+    }
     if !e.is_freshman() {
         return (page(e, None, false, adj), PAGE_WIDTH, PAGE_HEIGHT);
     }
@@ -472,9 +585,15 @@ impl Region {
     pub const ORDER: [Region; 5] = [Region::DepartmentYear, Region::Name, Region::WorkInfo, Region::Shakubun, Region::Comment];
     /// 新入生の名票は 個人情報（Name）・作品名（WorkInfo）・コメントの 3 つ
     pub const FRESHMAN_ORDER: [Region; 3] = [Region::Name, Region::WorkInfo, Region::Comment];
+    /// 法帖コピーは 作品情報（右端）・釈文・学部学年名前（左端）
+    pub const COPYBOOK_ORDER: [Region; 3] = [Region::WorkInfo, Region::Shakubun, Region::Name];
 
     pub fn order(kind: CardKind) -> &'static [Region] {
-        if kind == CardKind::Freshman { &Self::FRESHMAN_ORDER } else { &Self::ORDER }
+        match kind {
+            CardKind::Freshman => &Self::FRESHMAN_ORDER,
+            CardKind::Copybook => &Self::COPYBOOK_ORDER,
+            _ => &Self::ORDER,
+        }
     }
 
     pub fn label(self) -> &'static str {
@@ -492,6 +611,14 @@ impl Region {
 /// 1 人分の名票（`page(entry, None, ..)` で描く左側）の各欄の範囲。(欄, [左, 下, 右, 上]) pt。
 pub fn regions(kind: CardKind, adj: &Adjustments) -> Vec<(Region, [f32; 4])> {
     let t = &adj.template;
+    if kind == CardKind::Copybook {
+        let (left, right) = (CB_IMAGE[0] - CB_IMAGE[2] / 2.0, CB_IMAGE[0] + CB_IMAGE[2] / 2.0);
+        return vec![
+            (Region::WorkInfo, [right, 0.0, PAGE_WIDTH, PAGE_HEIGHT]),
+            (Region::Shakubun, [CB_NAME_X + COPYBOOK_SIZE + 4.0, 0.0, left, PAGE_HEIGHT]),
+            (Region::Name, [0.0, 0.0, CB_NAME_X + COPYBOOK_SIZE + 4.0, PAGE_HEIGHT]),
+        ];
+    }
     if kind == CardKind::Freshman {
         let x = f_offset_x(t);
         let (start_y, top) = f_y(t);
@@ -518,6 +645,13 @@ pub fn regions(kind: CardKind, adj: &Adjustments) -> Vec<(Region, [f32; 4])> {
 /// 欄の 1 文字目のマス（左下・ベースライン）と文字サイズ。空の欄にカーソルを出すのに使う。
 pub fn region_start(kind: CardKind, region: Region, adj: &Adjustments) -> (f32, f32, f32) {
     let t = &adj.template;
+    if kind == CardKind::Copybook {
+        return match region {
+            Region::WorkInfo => (CB_INFO_X, CB_INFO_Y, COPYBOOK_SIZE),
+            Region::Shakubun => (CB_BODY_X, CB_BODY_BOTTOM, COPYBOOK_SIZE),
+            _ => (CB_NAME_X, CB_NAME_BOTTOM, COPYBOOK_SIZE),
+        };
+    }
     if kind == CardKind::Freshman {
         let x = f_offset_x(t);
         let (_, top) = f_y(t);
@@ -542,6 +676,9 @@ pub fn region_start(kind: CardKind, region: Region, adj: &Adjustments) -> (f32, 
 /// 1 ページ分の描画命令。`right` が None なら左側だけ（個別出力）。
 /// 新入生の名票は `card_size` の範囲に 1 枚だけ描く（`right`・`with_center_line` は使わない）。
 pub fn page(left: &Entry, right: Option<&Entry>, with_center_line: bool, adj: &Adjustments) -> Vec<Op> {
+    if left.is_copybook() {
+        return individual_page(left, adj).0;
+    }
     let mut p = Painter { ops: Vec::new(), adj };
     if left.is_freshman() {
         draw_freshman(&mut p, left, f_offset_x(&adj.template));
@@ -572,6 +709,8 @@ pub fn field_sample(field: Field, text: &str, adj: &Adjustments) -> Vec<Op> {
         }
         Field::Body => p.vertical_wrap(text, 0.0, 0.0, BODY_SIZE, BODY_MAX_CHARS, BODY_LINE_SPACING),
         Field::Hanging => p.vertical_wrap(text, 0.0, 0.0, BODY_SIZE, 4, BODY_LINE_SPACING),
+        Field::CopybookName | Field::CopybookInfo => p.vertical(text, 0.0, 0.0, COPYBOOK_SIZE, field),
+        Field::CopybookBody => p.copybook_wrap(text, 0.0, 0.0),
         Field::Freshman => p.freshman_text(text, 0.0, 0.0, 14.0, 10.0, 1.0, FRESHMAN_MAX_CHARS, 25.0, true),
     }
     p.ops

@@ -109,6 +109,10 @@ fn samples(kind: CardKind) -> Vec<Entry> {
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let kind = app.kind;
     let freshman = kind == CardKind::Freshman;
+    if kind == CardKind::Copybook {
+        theme::section_title(ui, "テンプレート", "法帖コピーには枠や切り取り線がないので、変更できる項目はありません。文字の位置は「文字の位置調整」で変えられます。");
+        return;
+    }
     let mut changed = false;
     let mut t = app.adj.template;
 

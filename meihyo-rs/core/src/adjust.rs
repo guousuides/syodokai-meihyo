@@ -23,10 +23,26 @@ pub enum Field {
     Hanging,
     /// 新入生の名票（個人情報・作品名・コメント。旧 newbie.py の値）
     Freshman,
+    /// 法帖コピーの学部学年・名前（旧 copybook_app.py の値）
+    CopybookName,
+    /// 法帖コピーの作品情報（臨　「蘭亭序」　王羲之）
+    CopybookInfo,
+    /// 法帖コピーの釈文
+    CopybookBody,
 }
 
 impl Field {
-    pub const ALL: [Field; 6] = [Field::DepartmentYear, Field::Name, Field::WorkInfo, Field::Body, Field::Hanging, Field::Freshman];
+    pub const ALL: [Field; 9] = [
+        Field::DepartmentYear,
+        Field::Name,
+        Field::WorkInfo,
+        Field::Body,
+        Field::Hanging,
+        Field::Freshman,
+        Field::CopybookName,
+        Field::CopybookInfo,
+        Field::CopybookBody,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -36,6 +52,9 @@ impl Field {
             Field::Body => "釈文・コメント",
             Field::Hanging => "行末のぶら下げ",
             Field::Freshman => "新入生の名票",
+            Field::CopybookName => "法帖コピーの名前",
+            Field::CopybookInfo => "法帖コピーの作品情報",
+            Field::CopybookBody => "法帖コピーの釈文",
         }
     }
 }
@@ -234,6 +253,44 @@ impl Default for Adjustments {
             ("『』", 3.0, -5.0),
             ("0123456789", 2.5, 0.0),
         ]);
+        // 法帖コピー（旧 copybook_app.py。26pt）。欄の表になければ共通の表（PUNCTUATION_ADJUSTMENTS）を使っていたので、共通の表に重ねる
+        let cb_body = table(&[
+            ("。", 15.0, 13.0),
+            ("、，", 7.0, 5.0),
+            (SMALL_KANA, 1.0, 0.0),
+            ("ぉ", 1.0, 0.0),
+            ("ー", 4.0, 8.0),
+            ("(", 4.5, 10.0),
+            (")", 4.5, 3.0),
+            ("（", 4.0, 12.5),
+            ("）", 4.0, 7.5),
+            ("[]{}『』", 3.0, -5.0),
+            ("「", 5.0, 12.0),
+            ("」", 3.0, 4.0),
+            ("-", 12.0, 6.0),
+            ("→←↑↓", 11.5, 8.0),
+        ]);
+        let mut cb_name = cb_body.clone();
+        cb_name.extend(table(&[("0123456789", 1.5, 0.0), ("ー", 10.0, 20.0)]));
+        let mut cb_info = cb_body.clone();
+        cb_info.extend(table(&[
+            ("。、", 5.0, 3.0),
+            (SMALL_KANA, 1.0, 0.0),
+            ("ぉ", 0.5, 0.0),
+            ("ー", 7.0, 15.0),
+            ("(", 9.5, 8.0),
+            (")", 9.5, 2.0),
+            ("（", 9.5, 10.0),
+            ("）", 9.5, 6.0),
+            ("[]{}『』", 2.0, -3.0),
+            ("-", 10.0, 4.0),
+            ("→←↑↓", 9.5, 6.0),
+            ("〈〉～", 7.5, 15.0),
+            ("!", 6.0, 15.0),
+            ("，", 12.0, 5.0),
+        ]));
+        cb_info.insert('「', Adj { x: 10.0, y: 25.0, angle: Some(270.0) });
+        cb_info.insert('」', Adj { x: 6.0, y: 18.0, angle: Some(270.0) });
         let rotated = format!("()（）[]{{}}「」『』ー-→←↑↓＜＞〈〉～!:{LATIN}{FW_LATIN}");
         Adjustments {
             template: Template::default(),
@@ -246,6 +303,9 @@ impl Default for Adjustments {
                 (Field::Body, body),
                 (Field::Hanging, hanging),
                 (Field::Freshman, freshman),
+                (Field::CopybookName, cb_name),
+                (Field::CopybookInfo, cb_info),
+                (Field::CopybookBody, cb_body),
             ]),
         }
     }
