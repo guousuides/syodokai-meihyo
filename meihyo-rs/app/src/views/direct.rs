@@ -41,7 +41,7 @@ fn items(region: Region, rinsho: bool, kind: CardKind) -> Vec<Item> {
         // 法帖コピー: 「学部学年　　姓　名」、「臨　「作品名」　作者」、釈文
         return match region {
             Region::Name => vec![item("学部", "学部", false), item("学年", "学年", false), item("姓", "姓", false), item("名", "名", false)],
-            Region::WorkInfo => vec![item("作品名", "作品名", false), item("作者", "作者（いなければ「なし」）", false)],
+            Region::WorkInfo => vec![item("作品名", "作品名", false), item("作者", "作者（いなければ「作者不明」）", false)],
             Region::Shakubun => vec![item("釈文", "釈文", true)],
             _ => Vec::new(),
         };
@@ -64,7 +64,7 @@ fn items(region: Region, rinsho: bool, kind: CardKind) -> Vec<Item> {
         Region::DepartmentYear if group => vec![item("団体名", "団体名", false)],
         Region::DepartmentYear => vec![item("学部", "学部", false), item("学年", "学年", false)],
         Region::Name => vec![item("氏名", "氏名", false), item("ふりがな", "ふりがな", false)],
-        Region::WorkInfo if rinsho => vec![item("作者名", "作者名（いなければ「無し」）", false), item(col("作品名"), "作品名", false)],
+        Region::WorkInfo if rinsho => vec![item("作者名", "作者名（いなければ「作者不明」）", false), item(col("作品名"), "作品名", false)],
         Region::WorkInfo => vec![item("創作の種類", "創作の種類（例：自由作品）", false), item(col("作品名"), "作品名", false)],
         Region::Shakubun => vec![item(col("釈文"), "釈文", true)],
         Region::Comment => vec![item(col("コメント"), "コメント", true)],

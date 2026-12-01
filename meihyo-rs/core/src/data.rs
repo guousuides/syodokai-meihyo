@@ -324,6 +324,12 @@ pub fn work_column(base: &str, rinsho: bool) -> String {
     format!("{base}（{}）", if rinsho { "臨書" } else { "創作" })
 }
 
+/// 作者がいない・分からないことを表す値か（「作者不明」はフォームの選択肢）。
+/// このとき名票には作者名を書かず、次の内容を詰めて書く。
+fn is_no_writer(writer: &str) -> bool {
+    matches!(writer.trim(), "作者不明" | "無し" | "なし")
+}
+
 fn build_entry(row: &HashMap<&str, &str>, kind: CardKind) -> Entry {
     let get = |key: &str| row.get(key).map(|v| v.to_string()).unwrap_or_default();
     if kind == CardKind::Freshman {
@@ -341,7 +347,7 @@ fn build_entry(row: &HashMap<&str, &str>, kind: CardKind) -> Entry {
     // 作品名がまだ空のとき（白紙から入力中など）は、かぎ括弧も出さない
     let title = if work_name.is_empty() { String::new() } else { format!("「{work_name}」") };
 
-    let work_info_exp = if writer == "無し" {
+    let work_info_exp = if is_no_writer(&writer) {
         title.clone()
     } else if rinsho {
         format!("{writer}{title}")
@@ -351,7 +357,7 @@ fn build_entry(row: &HashMap<&str, &str>, kind: CardKind) -> Entry {
 
     let parts: Vec<&str> = if writer.is_empty() {
         vec![&creation_type, &title]
-    } else if writer == "無し" {
+    } else if is_no_writer(&writer) {
         vec![&work_type, &title]
     } else {
         vec![&work_type, &writer, &title]
@@ -408,7 +414,7 @@ fn build_copybook(row: &HashMap<&str, &str>, base_dir: Option<&Path>) -> Entry {
     let writer = get("作者");
     let work_info = if work_name.is_empty() {
         String::new()
-    } else if writer.is_empty() || writer == "なし" || writer == "無し" {
+    } else if writer.is_empty() || is_no_writer(&writer) {
         format!("臨　「{work_name}」")
     } else {
         format!("臨　「{work_name}」　{writer}")
@@ -574,7 +580,7 @@ pub fn review(entry: &Entry, template: &Template) -> Vec<Issue> {
         push(Severity::Error, "作品形式", "作品形式が空です（「臨」または「創作」）。".into());
     }
     if rinsho && entry.writer.trim().is_empty() {
-        push(Severity::Warning, "作者名", "臨書なのに作者名が空です。作者がいない場合は「無し」と入れてください。".into());
+        push(Severity::Warning, "作者名", "臨書なのに作者名が空です。作者がいない場合は「作者不明」または「無し」と入れてください。".into());
     }
     if entry.work_name.trim().is_empty() {
         push(Severity::Error, &col("作品名"), "作品名が空です。".into());
@@ -755,6 +761,24 @@ mod tests {
         assert_eq!(e.work_info_exp, "王羲之「蘭亭序」");
         assert_eq!(e.file_name(), "佐久間信之 臨　王羲之　「蘭亭序」.pdf");
         assert!(review(&e, &Template::default()).is_empty(), "{:?}", review(&e, &Template::default()));
+    }
+
+    #[test]
+    fn unknown_writer_is_omitted() {
+        for writer in ["作者不明", "無し", "なし", " 作者不明 "] {
+            let csv = CSV.replace("王羲之", writer);
+            let e = Sheet::parse(csv.as_bytes()).unwrap().entry(0);
+            assert_eq!(e.work_info, "臨　「蘭亭序」");
+            assert_eq!(e.work_info_exp, "「蘭亭序」");
+            assert!(review(&e, &Template::default()).is_empty());
+
+            let csv = format!("姓,名,学部,学年,作品名,作者
+佐藤,花子,文学部,三年,蘭亭序,{writer}
+");
+            let mut sheet = Sheet::parse(csv.as_bytes()).unwrap();
+            sheet.set_kind(CardKind::Copybook);
+            assert_eq!(sheet.entry(0).work_info, "臨　「蘭亭序」");
+        }
     }
 
     #[test]
